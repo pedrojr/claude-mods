@@ -1,0 +1,10 @@
+{
+  "name": "disk-clean",
+  "version": "0.1.0",
+  "description": "Frees disk space: old AI sessions (15 days by default), temporary files, browser, app and developer caches. Open it with /clean.",
+  "author": {
+    "name": "pedrojr"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

@@ -26,6 +26,11 @@
       "description": "Usage across every session on the machine, today or the last 7 days: tokens, cache hit, estimated cost, models, top sessions, tool calls ok and failed, retries, API errors. Open it with /report."
     },
     {
+      "name": "disk-clean",
+      "source": "./plugins/disk-clean",
+      "description": "Frees disk space: AI sessions older than 15 days (Claude Code, Claude app, Codex, Gemini, Copilot CLI, Cursor, Windsurf, Cline and others), temporary files, browser, app and developer caches. Open it with /clean."
+    },
+    {
       "name": "usage-advisor",
       "source": "./plugins/usage-advisor",
       "description": "Watches how a session spends tokens and shows an `A` at the end of usage-bar's line, light orange and dimmed when no tip applies. A click, or /advisor, opens an audit of the project: preload, last 10 sessions, diagnosis, changes to approve one at a time, and habits."

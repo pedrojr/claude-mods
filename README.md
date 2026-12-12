@@ -10,6 +10,7 @@ A collection of mods (plugins) for Claude Code. Each mod lives in its own folder
 | [workspace](plugins/workspace) | A side pane titled Agents: this session and every session or agent running on the machine (desktop, terminal, VS Code), with what each is doing. Idle ones hide behind `+N idle`. Clicking a title opens that chat. Opens by itself in the desktop app; `/workspace` or the chip above the prompt opens it anywhere. |
 | [usage-report](plugins/usage-report) | `/report` opens a pane with today's usage (`/report week` for 7 days) across every session on the machine: tokens, cache hit rate, estimated cost, models, top sessions, effort levels, tool calls (ok, error, denied), retries, API errors, interrupted turns, sessions and subagents. Written in the operating system's language (English or Portuguese). |
 | [usage-advisor](plugins/usage-advisor) | Watches how the session spends tokens: whole files read again, large tool outputs, context fill, cold cache after a pause, model switches, and the preload. An `A` at the end of usage-bar's line lights up when the session calls for tips; a click opens the audit. `/advisor` opens a pane with an audit of the project: what loads before the first prompt, the last 10 sessions, a diagnosis ranked by impact, changes to approve one at a time, and the three habits that would save the most. Each figure is marked measured, estimated or unavailable. Written in the operating system's language (English or Portuguese). |
+| [disk-clean](plugins/disk-clean) | `/clean` opens a pane that frees disk space, ported from the file rules of wclear: AI sessions older than 15 days (Claude Code, the Claude app, Codex, Gemini CLI, Qwen Code, Copilot CLI, VS Code Chat, Cursor, Windsurf, Cline, Roo Code, Kilo Code, Continue, OpenCode, Goose, Factory Droid), temporary files, crash dumps, and browser, app and developer caches. Shows the space each item frees and deletes the checked ones after a confirmation. Written in the operating system's language (English or Portuguese). |
 | [model-router](plugins/model-router) | Optional, not installed by default. Rates each prompt on two things: how capable the model must be (haiku, sonnet or opus) and how much checking the work needs (effort from low to xhigh). The first prompt locks the model, which only moves up when a later prompt needs it; the effort follows each prompt. A bare `ok` or `continue` is never rated. Subagents get their own model and effort. `/route` shows or overrides the choice, `/route eval` measures the router on 62 labeled prompts, and `/route log` lists your overrides. |
 
 ## What they look like
@@ -40,13 +41,19 @@ The Audit tab of the pane `/advisor` opens, or a click on the `A`.
 
 ![usage-advisor pane on the Audit tab](docs/images/usage-advisor.png)
 
+### disk-clean
+
+The pane `/clean` opens, after a scan.
+
+![disk-clean pane](docs/images/disk-clean.png)
+
 model-router has no picture: it shows only a `route <model>/<effort>` entry in the status line and the text of `/route`.
 
 ## Install
 
 Add the marketplace once, then install each mod you want. User scope makes a mod load in every session, desktop app included.
 
-The default set is usage-bar, workspace, usage-report and usage-advisor. model-router is off by default because it changes the model and effort of your sessions; install it only if you want that.
+The default set is usage-bar, workspace, usage-report, usage-advisor and disk-clean. model-router is off by default because it changes the model and effort of your sessions; install it only if you want that.
 
 From a shell:
 
@@ -56,6 +63,7 @@ claude plugin install usage-bar@claude-mods --scope user
 claude plugin install workspace@claude-mods --scope user
 claude plugin install usage-report@claude-mods --scope user
 claude plugin install usage-advisor@claude-mods --scope user
+claude plugin install disk-clean@claude-mods --scope user
 ```
 
 To add model-router as well:
