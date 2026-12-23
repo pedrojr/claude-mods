@@ -1,0 +1,10 @@
+{
+  "name": "git-conflicts",
+  "version": "0.1.0",
+  "description": "A side pane to resolve merge, rebase, cherry-pick and revert conflicts block by block: take current, incoming, both, base, or edit the result. A chip above the prompt shows when files are in conflict. Open it with /conflicts.",
+  "author": {
+    "name": "pedrojr"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

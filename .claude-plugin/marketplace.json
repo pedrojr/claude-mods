@@ -18,7 +18,7 @@
     {
       "name": "workspace",
       "source": "./plugins/workspace",
-      "description": "A side pane titled Agents with the sessions and agents running on the machine; a click opens that chat."
+      "description": "A side pane titled Sessions with the sessions, agents and subagents running on the machine as a tree: what each was asked, its tools, its messages and its answer. A click opens that chat."
     },
     {
       "name": "usage-report",
@@ -34,6 +34,26 @@
       "name": "usage-advisor",
       "source": "./plugins/usage-advisor",
       "description": "Watches how a session spends tokens and shows an `A` at the end of usage-bar's line, light orange and dimmed when no tip applies. A click, or /advisor, opens an audit of the project: preload, last 10 sessions, diagnosis, changes to approve one at a time, and habits."
+    },
+    {
+      "name": "git-changes",
+      "source": "./plugins/git-changes",
+      "description": "A side pane with the pending changes (staged and working tree), like VS Code's Source Control: diffs, stage or discard per file or hunk, and commit. Open it with /changes."
+    },
+    {
+      "name": "git-stash",
+      "source": "./plugins/git-stash",
+      "description": "A side pane to stash picked files under a label and to list, open, apply, pop, drop or branch stashes. Open it with /stash."
+    },
+    {
+      "name": "git-conflicts",
+      "source": "./plugins/git-conflicts",
+      "description": "A side pane to resolve merge, rebase, cherry-pick and revert conflicts block by block: take current, incoming, both, base, or edit the result. A chip above the prompt shows when files are in conflict. Open it with /conflicts."
+    },
+    {
+      "name": "git-history",
+      "source": "./plugins/git-history",
+      "description": "A side pane with git history and blame: the repository graph, a file's commits, who changed each line with age colors, and the history of a line range. Open it with /history [file] [lines]."
     }
   ]
 }

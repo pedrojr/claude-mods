@@ -1,0 +1,10 @@
+{
+  "name": "git-changes",
+  "version": "0.1.0",
+  "description": "A side pane with the pending changes (staged and working tree), like VS Code's Source Control: diffs, stage or discard per file or hunk, and commit. Open it with /changes.",
+  "author": {
+    "name": "pedrojr"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

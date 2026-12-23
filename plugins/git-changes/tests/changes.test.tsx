@@ -1,0 +1,132 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import { applyHunk, letterOf } from '../hooks/changes'
+import { countLines, hunkPatch, hunksText, parseDiff, parseStatus } from '../hooks/git'
+import type { Git } from '../hooks/git'
+
+const STATUS = [
+  '# branch.oid 0123',
+  '# branch.head main',
+  '# branch.upstream origin/main',
+  '# branch.ab +2 -1',
+  '1 M. N... 100644 100644 100644 aaa bbb hooks/register.tsx',
+  '1 .M N... 100644 100644 100644 aaa bbb README.md',
+  '2 R. N... 100644 100644 100644 aaa bbb R100 docs/new name.md',
+  'docs/old.md',
+  'u UU N... 100644 100644 100644 100644 a b c src/app.ts',
+  '? notes/todo.txt',
+  '',
+].join('\0')
+
+const DIFF = [
+  'diff --git a/a.ts b/a.ts',
+  'index 1..2 100644',
+  '--- a/a.ts',
+  '+++ b/a.ts',
+  '@@ -1,3 +1,3 @@',
+  ' one',
+  '-two\r',
+  '+TWO\r',
+  ' three',
+  '@@ -10,2 +10,3 @@',
+  ' ten',
+  '+ten and a half',
+  ' eleven',
+  '',
+].join('\n')
+
+describe('status', () => {
+  test('reads branch, sync and every kind of row', () => {
+    const s = parseStatus(STATUS)
+    expect(s.branch).toBe('main')
+    expect(s.upstream).toBe('origin/main')
+    expect([s.ahead, s.behind]).toEqual([2, 1])
+    expect(s.files.map(f => [f.path, f.index, f.work, f.conflict])).toEqual([
+      ['hooks/register.tsx', 'M', '.', false],
+      ['README.md', '.', 'M', false],
+      ['docs/new name.md', 'R', '.', false],
+      ['src/app.ts', 'U', 'U', true],
+      ['notes/todo.txt', '.', '?', false],
+    ])
+    expect(s.files[2]?.orig).toBe('docs/old.md')
+  })
+
+  test('letters follow VS Code', () => {
+    const [staged, , , conflict, untracked] = parseStatus(STATUS).files
+    expect(letterOf(staged!, 's')).toBe('M')
+    expect(letterOf(untracked!, 'w')).toBe('U')
+    expect(letterOf(conflict!, 'w')).toBe('!')
+  })
+})
+
+describe('diff', () => {
+  test('splits head and hunks, counts lines and draws without carriage returns', () => {
+    const d = parseDiff(DIFF)
+    expect(d.head).toHaveLength(4)
+    expect(d.hunks).toHaveLength(2)
+    expect(countLines(d.hunks)).toEqual({ added: 2, removed: 1 })
+    expect(hunksText(d.hunks).text).not.toContain('\r')
+  })
+
+  test('a hunk patch keeps the head, that hunk alone and the carriage returns', () => {
+    const patch = hunkPatch(parseDiff(DIFF), 0)
+    expect(patch).toContain('+++ b/a.ts')
+    expect(patch).toContain('+TWO\r')
+    expect(patch).not.toContain('ten and a half')
+  })
+
+  test('staging a hunk sends its patch to git apply --cached', async () => {
+    const calls: { args: readonly string[]; stdin?: string }[] = []
+    const git: Git = async (args, init) => {
+      calls.push({ args, stdin: init?.stdin })
+      return { ok: true, code: 0, out: '', err: '' }
+    }
+    await applyHunk(git, DIFF, 1, 'stage')
+    await applyHunk(git, DIFF, 0, 'discard')
+    expect(calls[0]?.args).toEqual(['apply', '--whitespace=nowarn', '--recount', '--cached', '-'])
+    expect(calls[0]?.stdin).toContain('ten and a half')
+    expect(calls[1]?.args).toEqual(['apply', '--whitespace=nowarn', '--recount', '-R', '-'])
+  })
+})
+
+const PANE = {
+  plugin: 'git-changes',
+  component: 'Pane',
+  requestId: 'git-changes',
+  props: { title: 'Changes', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+
+test('the pane lists staged and unstaged files, opens a diff and stages a file', async ($, on) => {
+  const ran: string[][] = []
+  on('command.register', () => ({ value: { command: 'changes' } }))
+  on('session.cwd', () => ({ value: 'D:/repo' }))
+  on('env.get', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('process.run', (_, e) => {
+    const argv = e.argv.filter(a => !a.startsWith('core.') && !a.startsWith('color.') && a !== '-c')
+    ran.push(argv)
+    if (argv[1] === 'rev-parse') return ok('D:/repo\n')
+    if (argv.includes('status')) return ok(STATUS)
+    if (argv[1] === 'diff') return ok(DIFF)
+    return ok('')
+  })
+
+  await $.session.start({ cwd: 'D:/repo', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'changes', args: '' } as Parameters<typeof $.command.run>[0])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /main/ }))?.text).toBe('⎇ main ↑2 ↓1')
+  expect(await ui.find({ type: 'Text', text: /register\.tsx/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /todo\.txt/ })).toBeTruthy()
+
+  await ui.press({ key: 'open:w:README.md' })
+  expect(await ui.find({ type: 'Code' })).toBeTruthy()
+
+  await ui.press({ key: 'stage:w:README.md' })
+  expect(ran.some(a => a[1] === 'add' && a.includes('README.md'))).toBe(true)
+  await ui.unmount()
+})
