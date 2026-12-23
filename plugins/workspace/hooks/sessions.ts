@@ -48,15 +48,16 @@ export function parseRegistry(text: string): RegistryRow | null {
 }
 
 /** A subagent's `agent-<id>.meta.json`. */
-export type AgentMeta = { label: string; type: string; finished: boolean }
+export type AgentMeta = { label: string; type: string; finished: boolean; model: string | null }
 
 export function parseAgentMeta(text: string): AgentMeta | null {
   try {
-    const meta = JSON.parse(text) as { description?: string; agentType?: string; finished?: boolean }
+    const meta = JSON.parse(text) as { description?: string; agentType?: string; finished?: boolean; model?: string }
     return {
       label: meta.description?.trim() || meta.agentType || 'agent',
       type: meta.agentType ?? 'agent',
       finished: meta.finished === true,
+      model: typeof meta.model === 'string' ? meta.model.replace(/^claude-/, '') : null,
     }
   } catch {
     return null
@@ -230,4 +231,112 @@ export function vscodeArgvs(cwd: string, link: string, isWindows: boolean): stri
 /** The desktop app's link that brings one of its sessions to the front. */
 export function desktopLink(hostSessionId: string): string {
   return `claude://code/continue?session=${encodeURIComponent(hostSessionId)}&source=desktop_action`
+}
+
+/** What a subagent's own transcript says about its work: the ask, its tools, its messages and its answer. */
+export type Activity = {
+  lastLine: string | null
+  /** The prompt its parent sent it. */
+  prompt: string | null
+  /** The first line of its last reply: what it hands back once done. */
+  result: string | null
+  /** Tool calls made. */
+  tools: number
+  /** Its last few tool calls, oldest first. */
+  recent: string[]
+  /** Messages it sent to other agents (SendMessage). */
+  messages: { to: string; text: string }[]
+  /** Epoch ms of its first and last transcript lines; 0 when unknown. */
+  startedAt: number
+  endedAt: number
+}
+
+const RECENT_TOOLS = 3
+const MAX_MESSAGES = 3
+
+type TimedLine = Line & { timestamp?: string; isMeta?: boolean }
+
+/** Reads a subagent transcript whole (they stay small) for the pane's detail lines. */
+export function activityOf(text: string): Activity {
+  const out: Activity = { lastLine: null, prompt: null, result: null, tools: 0, recent: [], messages: [], startedAt: 0, endedAt: 0 }
+  for (const raw of text.split('\n')) {
+    if (!raw || raw[0] !== '{') continue
+    let line: TimedLine
+    try {
+      line = JSON.parse(raw) as TimedLine
+    } catch {
+      continue
+    }
+    const at = line.timestamp ? Date.parse(line.timestamp) : NaN
+    if (!Number.isNaN(at)) {
+      if (!out.startedAt) out.startedAt = at
+      out.endedAt = at
+    }
+    const content = line.message?.content
+    if (line.type === 'user' && out.prompt === null && !line.isMeta) {
+      if (typeof content === 'string' && content.trim() && !content.startsWith('<')) out.prompt = clip(content)
+      else if (Array.isArray(content)) {
+        const block = content.find(b => b.type === 'text' && b.text?.trim() && !b.text.startsWith('<'))
+        if (block?.text) out.prompt = clip(block.text)
+      }
+    }
+    if (line.type !== 'assistant' || !Array.isArray(content)) continue
+    for (const block of content) {
+      if (block.type === 'tool_use' && block.name) {
+        out.tools += 1
+        const said = describeTool(block.name, block.input ?? {})
+        out.recent = [...out.recent, said].slice(-RECENT_TOOLS)
+        out.lastLine = said
+        if (block.name === 'SendMessage') {
+          const input = block.input ?? {}
+          const to = typeof input.to === 'string' ? input.to : typeof input.recipient === 'string' ? input.recipient : '?'
+          const body = [input.summary, input.message, input.content].find(v => typeof v === 'string') as string | undefined
+          out.messages = [...out.messages, { to, text: clip(body ?? '') }].slice(-MAX_MESSAGES)
+        }
+      } else if (block.type === 'text' && block.text?.trim()) {
+        out.result = clip(block.text.trim().split('\n')[0]!)
+        out.lastLine = out.result
+      }
+    }
+  }
+  return out
+}
+
+/** One agent of the tree with the connector glyphs drawn before it and before its detail lines. */
+export type TreeRow = { agent: AgentView; depth: number; prefix: string; detailPrefix: string }
+
+/** Orders agents as `ordered` does and adds `├─`, `└─` and `│` connectors, as a file tree draws them. */
+export function treeRows(agents: readonly AgentView[]): TreeRow[] {
+  const ids = new Set(agents.map(agent => agent.id))
+  const children = new Map<string | null, AgentView[]>()
+  for (const agent of agents) {
+    const parent = agent.parentId && ids.has(agent.parentId) ? agent.parentId : null
+    children.set(parent, [...(children.get(parent) ?? []), agent])
+  }
+  const out: TreeRow[] = []
+  const walk = (parent: string | null, rails: string) => {
+    const level = [...(children.get(parent) ?? [])].sort((a, b) => Number(b.active) - Number(a.active) || b.lastAt - a.lastAt)
+    level.forEach((agent, i) => {
+      const isLast = i === level.length - 1
+      out.push({ agent, depth: rails.length / 3, prefix: `${rails}${isLast ? '└─ ' : '├─ '}`, detailPrefix: `${rails}${isLast ? '   ' : '│  '}` })
+      walk(agent.id, `${rails}${isLast ? '   ' : '│  '}`)
+    })
+  }
+  walk(null, '')
+  return out
+}
+
+/** `45s`, `2m 13s`, `1h 05m`. */
+export function durationText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+/** `14:05` in the machine's local time. */
+export function clockText(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }

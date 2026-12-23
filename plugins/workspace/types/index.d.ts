@@ -14,6 +14,23 @@ export type AgentView = {
   lastLine: string | null
   /** The agent that spawned it, when known (this session's agents only). */
   parentId: string | null
+  /** `running`, `done`, or `failed` (failed or stopped). */
+  status: 'running' | 'done' | 'failed'
+  /** The model it runs on, without the `claude-` prefix; null when unknown. */
+  model: string | null
+  /** The prompt its parent sent it. */
+  prompt: string | null
+  /** The first line of its last reply: what it hands back once done. */
+  result: string | null
+  /** Tool calls made so far. */
+  tools: number
+  /** Its last few tool calls, oldest first. */
+  recent: string[]
+  /** Messages it sent to other agents. */
+  messages: { to: string; text: string }[]
+  /** Epoch ms of its first and last transcript lines; 0 when unknown. */
+  startedAt: number
+  endedAt: number
 }
 
 /** One Claude Code session on this machine, with its agents. */
@@ -50,6 +67,8 @@ export type PaneState = {
   closedByPerson: boolean
   /** True when the list also shows idle sessions and agents (warm cache, nothing running). */
   showIdle: boolean
+  /** Agents whose detail lines the person opened (true) or closed (false); others follow their status. */
+  details: Record<string, boolean>
 }
 
 declare module 'claude-code' {
@@ -57,6 +76,7 @@ declare module 'claude-code' {
     workspace: {
       agents: Shaped<AgentsSnapshot>
       pane: Shaped<PaneState>
+      lang: 'en' | 'pt'
     }
   }
 }

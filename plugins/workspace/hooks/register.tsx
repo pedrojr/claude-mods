@@ -1,23 +1,25 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register } from 'claude-code'
 
-import type { AgentsSnapshot, PaneState, SessionView } from '../types'
+import type { AgentsSnapshot, AgentView, PaneState, SessionView } from '../types'
 import { openAgent, openSession, readSessions, show, shownSessions } from './agents'
-import { ordered } from './sessions'
+import { osLang, T } from './i18n'
+import type { Lang } from './i18n'
+import { clockText, durationText, treeRows } from './sessions'
 
 const PANE = 'workspace'
-const TITLE = 'Agents'
 const COMMAND = 'workspace'
 // How often sessions and agents are read again.
 const POLL_MS = 3000
 // Columns the docked pane asks for in a fullscreen terminal.
-const DOCK_COLUMNS = 56
+const DOCK_COLUMNS = 64
 
 // Change a tag when its type's fields change: it drops what an earlier version stored.
-const agents = atom({ plugin: 'workspace', key: 'agents' } as const, { sessions: [], now: 0 } as AgentsSnapshot, { shape: 'agents-1' })
-const pane = atom({ plugin: 'workspace', key: 'pane' } as const, { isOpen: false, closedByPerson: false, showIdle: false } as PaneState, {
-  shape: 'pane-2',
+const agents = atom({ plugin: 'workspace', key: 'agents' } as const, { sessions: [], now: 0 } as AgentsSnapshot, { shape: 'agents-2' })
+const pane = atom({ plugin: 'workspace', key: 'pane' } as const, { isOpen: false, closedByPerson: false, showIdle: false, details: {} } as PaneState, {
+  shape: 'pane-3',
 })
+const lang = atom({ plugin: 'workspace', key: 'lang' } as const, 'en' as Lang)
 
 // The pane is a view only: none of its own failures may get in the way of a spawn or a turn.
 const ignore = (): void => {}
@@ -53,14 +55,15 @@ async function refresh($: Engine): Promise<void> {
 
 /** Opens the pane; `asked` is true when the person's own command or press asks for it. */
 async function openPane($: Engine, asked: boolean): Promise<string> {
-  const opened = await $.ui.open({ id: PANE, title: TITLE, columns: DOCK_COLUMNS, ...(asked ? { focus: true } : {}) })
+  const t = T[await read($, lang)]
+  const opened = await $.ui.open({ id: PANE, title: t.title, columns: DOCK_COLUMNS, ...(asked ? { focus: true } : {}) })
   await update($, pane, state => ({
     ...state,
     isOpen: opened.isPlaced,
     closedByPerson: asked ? false : state.closedByPerson,
   }))
   await refresh($)
-  return opened.isPlaced ? 'Agents pane opened.' : `Agents pane waits: ${opened.reason}`
+  return opened.isPlaced ? t.opened : t.waits(opened.reason)
 }
 
 async function openIfApp($: Engine): Promise<void> {
@@ -73,9 +76,11 @@ async function openIfApp($: Engine): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    const l = await osLang($).catch((): Lang => 'en')
+    await update($, lang, () => l)
     await $.command.register({
       name: COMMAND,
-      description: 'Show the agents and sessions running on this machine; a click opens one',
+      description: T[l].command,
       // Runs mid-turn: agents run while the main turn waits on them.
       immediate: true,
     })
@@ -96,7 +101,7 @@ export const register: Register = on => {
     try {
       return { text: await openPane($, true) }
     } catch (error) {
-      return { text: `Agents pane could not open: ${String(error)}` }
+      return { text: T[await read($, lang)].failed(String(error)) }
     }
   })
 
@@ -133,10 +138,8 @@ export const register: Register = on => {
     const running = sessions.reduce((n, s) => n + s.agents.filter(a => a.active).length, 0)
     if (otherSessions + running === 0) return next(e)
     const { Box, Text, Button } = $.ui.resolve(e)
-    const parts = [
-      otherSessions > 0 ? `${otherSessions} other session${otherSessions === 1 ? '' : 's'} active` : null,
-      running > 0 ? `${running} agent${running === 1 ? '' : 's'} running` : null,
-    ].filter(Boolean)
+    const t = T[await read($, lang)]
+    const parts = [otherSessions > 0 ? t.otherActive(otherSessions) : null, running > 0 ? t.agentsRunning(running) : null].filter(Boolean)
     // What the plugins beneath drew (usage-bar's line) stays, above the chip.
     const below = await next(e)
     return (
@@ -145,7 +148,7 @@ export const register: Register = on => {
         <Box flexDirection="row">
           <Text color="success">●</Text>
           <Text dimColor> {parts.join(' · ')} </Text>
-          <Button key="open-workspace" label="Agents" onPress={() => openPane($, true).catch(ignore)} />
+          <Button key="open-workspace" label={t.chipButton} onPress={() => openPane($, true).catch(ignore)} />
         </Box>
       </Box>
     )
@@ -153,6 +156,7 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
+    const t = T[await read($, lang)]
     const state = await read($, pane)
     const { sessions } = await read($, agents)
     const viewing = e.props.view.agentId
@@ -160,80 +164,145 @@ export const register: Register = on => {
     // This session and whatever runs; idle ones behind "+N idle".
     const { sessions: listed, hidden } = shownSessions(sessions, state.showIdle)
     const runningCount = sessions.reduce((n, s) => n + (s.active ? 1 : 0) + s.agents.filter(a => a.active).length, 0)
+    const agentCount = listed.reduce((n, s) => n + s.agents.length, 0)
+    const doneCount = listed.reduce((n, s) => n + s.agents.filter(a => a.status === 'done').length, 0)
 
-    // One row: a dot (green while running, gray when idle), the title, where it runs; what it does now under it.
-    const agentRow = (
-      key: string,
-      depth: number,
-      isActive: boolean,
-      title: string,
-      meta: string,
-      lastLine: string | null,
-      isBold: boolean,
-      onPress: () => void,
-    ) => (
-      <Box key={key} flexDirection="column" paddingLeft={depth * 2}>
-        <Button key={`open:${key}`} plain onPress={onPress}>
-          <Text color={isActive ? 'success' : 'subtle'}>●</Text>{' '}
-          <Text weight={isBold ? 'bold' : 'regular'} wrap="truncate-end">
-            {title}
-          </Text>{' '}
-          <Text dimColor>{meta}</Text>
-        </Button>
-        {isActive && lastLine && (
-          <Box paddingLeft={2}>
-            <Text dimColor wrap="truncate-end">
-              ↳ {lastLine}
-            </Text>
-          </Box>
-        )}
+    const toggleDetails = (id: string, isShown: boolean) =>
+      void update($, pane, s => ({ ...s, details: { ...s.details, [id]: !isShown } })).catch(ignore)
+
+    // One line under an agent: its tree rail, a mark, and the text.
+    const detail = (key: string, rail: string, mark: string, color: 'suggestion' | 'success' | 'merged' | 'subtle', label: string, text: string) => (
+      <Box key={key} flexDirection="row">
+        <Text mono color="subtle">
+          {rail}
+        </Text>
+        <Text color={color}>{mark} </Text>
+        <Text dimColor>{label} </Text>
+        <Text wrap="truncate-end" dimColor={color === 'subtle'}>
+          {text}
+        </Text>
       </Box>
     )
+
+    const agentRows = (session: SessionView) =>
+      treeRows(session.agents).flatMap(({ agent, prefix, detailPrefix }) => {
+        const key = `${session.sessionId}:${agent.id}`
+        const isViewed = agent.id === viewing
+        const isShown = state.details[agent.id] ?? agent.active
+        const mark = agent.status === 'running' ? '●' : agent.status === 'failed' ? '✗' : '✓'
+        const markColor = agent.status === 'running' ? 'success' : agent.status === 'failed' ? 'error' : 'subtle'
+        const took = agent.startedAt && agent.endedAt > agent.startedAt ? durationText(agent.endedAt - agent.startedAt) : null
+        const metrics = [
+          agent.active ? (agent.startedAt ? t.since(clockText(agent.startedAt)) : null) : (took ?? (agent.status === 'failed' ? t.statusFailed : t.statusDone)),
+          agent.tools > 0 ? t.tools(agent.tools) : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+        const hasDetails = Boolean(agent.prompt || agent.recent.length > 0 || agent.messages.length > 0 || agent.result)
+        const rail = `${detailPrefix}${hasDetails && isShown ? '│ ' : '  '}`
+        const rows = [
+          <Box key={`agent:${key}`} flexDirection="row" justifyContent="space-between">
+            <Box flexDirection="row" flexShrink={1}>
+              <Text mono color="subtle">
+                {prefix}
+              </Text>
+              <Button key={`open:agent:${key}`} plain onPress={() => void openAgent($, session, agent as AgentView).catch(ignore)}>
+                <Text color={markColor}>{mark}</Text>{' '}
+                <Text weight={isViewed ? 'bold' : 'regular'} wrap="truncate-end">
+                  {isViewed ? '▶ ' : ''}
+                  {agent.label}
+                </Text>{' '}
+                <Text dimColor>
+                  {agent.type}
+                  {agent.model ? ` · ${agent.model}` : ''}
+                </Text>
+              </Button>
+            </Box>
+            <Box flexDirection="row" gap={1} flexShrink={0}>
+              <Text dimColor>{metrics}</Text>
+              {hasDetails ? (
+                <Button key={`details:${key}`} plain onPress={() => toggleDetails(agent.id, isShown)}>
+                  <Text dimColor>{isShown ? '▾' : '▸'}</Text>
+                </Button>
+              ) : null}
+            </Box>
+          </Box>,
+        ]
+        if (hasDetails && isShown) {
+          if (agent.prompt) rows.push(detail(`ask:${key}`, rail, '↓', 'suggestion', t.asked, agent.prompt))
+          if (agent.active && agent.recent.length > 0) rows.push(detail(`tools:${key}`, rail, '⚙', 'subtle', '', agent.recent.join(' → ')))
+          for (const [i, m] of agent.messages.entries()) rows.push(detail(`msg:${key}:${i}`, rail, '✉', 'merged', `${t.sent} ${m.to}:`, m.text))
+          if (!agent.active && agent.result) rows.push(detail(`result:${key}`, rail, '↑', 'success', t.answered, agent.result))
+        }
+        return rows
+      })
+
+    const summary = [
+      runningCount > 0 ? t.running(runningCount) : t.idle,
+      t.sessions(listed.length),
+      agentCount > 0 ? t.agents(agentCount) : null,
+      doneCount > 0 ? t.done(doneCount) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
 
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" justifyContent="space-between">
-          <Text dimColor>{runningCount > 0 ? `${runningCount} running` : 'idle'}</Text>
+          <Text>
+            <Text color={runningCount > 0 ? 'success' : 'subtle'}>●</Text> <Text dimColor>{summary}</Text>
+          </Text>
           <Box flexDirection="row" gap={1}>
             {viewing ? (
               <Button key="main" plain hotkey="m" onPress={() => void show($).catch(ignore)}>
-                ← Main
+                {t.main}
               </Button>
             ) : null}
             {hidden > 0 || state.showIdle ? (
               <Button key="idle" plain onPress={() => void update($, pane, s => ({ ...s, showIdle: !s.showIdle })).catch(ignore)}>
-                <Text dimColor>{state.showIdle ? 'hide idle' : `+${hidden} idle`}</Text>
+                <Text dimColor>{state.showIdle ? t.hideIdle : t.moreIdle(hidden)}</Text>
               </Button>
             ) : null}
           </Box>
         </Box>
-        <Box flexDirection="column" marginTop={1}>
-          {listed.length === 0 && <Text dimColor>Nothing running.</Text>}
-          {listed.flatMap(session => [
-            agentRow(
-              `session:${session.sessionId}`,
-              0,
-              session.active,
-              session.name,
-              session.isSelf ? 'this session' : session.entrypoint,
-              session.lastLine,
-              session.isSelf && !viewing,
-              () => void openSession($, session).catch(ignore),
-            ),
-            ...ordered(session.agents).map(({ agent, depth }) =>
-              agentRow(
-                `agent:${session.sessionId}:${agent.id}`,
-                depth + 1,
-                agent.active,
-                `${agent.id === viewing ? '▶ ' : ''}${agent.label}`,
-                agent.type,
-                agent.lastLine,
-                agent.id === viewing,
-                () => void openAgent($, session, agent).catch(ignore),
-              ),
-            ),
-          ])}
-        </Box>
+        {listed.length === 0 && (
+          <Box marginTop={1}>
+            <Text dimColor>{t.nothing}</Text>
+          </Box>
+        )}
+        {listed.map(session => {
+          const isMain = session.isSelf && !viewing
+          return (
+            <Box
+              key={`session:${session.sessionId}`}
+              flexDirection="column"
+              marginTop={1}
+              borderStyle="round"
+              borderColor={session.active || session.agents.some(a => a.active) ? 'success' : 'subtle'}
+              paddingX={1}
+            >
+              <Box flexDirection="row" justifyContent="space-between">
+                <Box flexShrink={1}>
+                  <Button key={`open:session:${session.sessionId}`} plain onPress={() => void openSession($, session).catch(ignore)}>
+                    <Text color={session.active ? 'success' : 'subtle'}>●</Text>{' '}
+                    <Text weight={isMain ? 'bold' : 'regular'} wrap="truncate-end">
+                      {session.name}
+                    </Text>
+                  </Button>
+                </Box>
+                <Text dimColor>{session.isSelf ? t.thisSession : session.entrypoint}</Text>
+              </Box>
+              {session.active && session.lastLine ? (
+                <Box paddingLeft={2}>
+                  <Text dimColor wrap="truncate-end">
+                    ↳ {session.lastLine}
+                  </Text>
+                </Box>
+              ) : null}
+              {agentRows(session)}
+            </Box>
+          )
+        })}
       </Box>
     )
   })

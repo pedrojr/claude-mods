@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
+  activityOf,
+  durationText,
+  treeRows,
   agentIdOf,
   desktopLink,
   lastLineOf,
@@ -33,6 +36,7 @@ const session = (over: Partial<SessionView>): SessionView => ({
 })
 
 const agent = (over: Partial<AgentView>): AgentView => ({
+  status: 'done', model: null, prompt: null, result: null, tools: 0, recent: [], messages: [], startedAt: 0, endedAt: 0,
   id: 'a',
   label: 'a',
   type: 'Explore',
@@ -73,6 +77,7 @@ describe('registry and meta', () => {
       label: 'Review module 2',
       type: 'general-purpose',
       finished: true,
+      model: null,
     })
     expect(agentIdOf('agent-a0e2a31e0a2b5b622.jsonl')).toBe('a0e2a31e0a2b5b622')
     expect(agentIdOf('agent-a0e2a31e0a2b5b622.meta.json')).toBe(null)
@@ -178,5 +183,36 @@ describe('VS Code sessions', () => {
       ['code', '/home/me/R&D'],
       ['code', '--open-url', link],
     ])
+  })
+})
+
+describe('agent activity', () => {
+  test('reads the prompt, tool calls, messages, answer and times of a subagent', () => {
+    const text = [
+      line({ type: 'user', timestamp: '2026-12-21T10:00:00Z', message: { content: 'Find where the router reads the config' } }),
+      line({ type: 'user', isMeta: true, timestamp: '2026-12-21T10:00:01Z', message: { content: 'meta note' } }),
+      line({ type: 'assistant', timestamp: '2026-12-21T10:00:05Z', message: { content: [{ type: 'tool_use', name: 'Grep', input: { pattern: 'config' } }] } }),
+      line({ type: 'assistant', timestamp: '2026-12-21T10:00:09Z', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'D:/x/router.ts' } }] } }),
+      line({ type: 'assistant', timestamp: '2026-12-21T10:01:00Z', message: { content: [{ type: 'tool_use', name: 'SendMessage', input: { to: 'reviewer', summary: 'check router.ts' } }] } }),
+      line({ type: 'assistant', timestamp: '2026-12-21T10:02:13Z', message: { content: [{ type: 'text', text: 'Found it in router.ts:42.\nDetails follow.' }] } }),
+    ].join('\n')
+    const a = activityOf(text)
+    expect(a.prompt).toBe('Find where the router reads the config')
+    expect(a.tools).toBe(3)
+    expect(a.recent).toEqual(['Grep: config', 'Read: router.ts', 'SendMessage'])
+    expect(a.messages).toEqual([{ to: 'reviewer', text: 'check router.ts' }])
+    expect(a.result).toBe('Found it in router.ts:42.')
+    expect(durationText(a.endedAt - a.startedAt)).toBe('2m 13s')
+  })
+
+  test('the tree draws connectors like a file tree', () => {
+    const rows = treeRows([
+      agent({ id: 'p', active: true }),
+      agent({ id: 'c1', parentId: 'p', lastAt: 2 }),
+      agent({ id: 'c2', parentId: 'p', lastAt: 1 }),
+      agent({ id: 'other' }),
+    ])
+    expect(rows.map(r => `${r.prefix}${r.agent.id}`)).toEqual(['├─ p', '│  ├─ c1', '│  └─ c2', '└─ other'])
+    expect(rows[2]?.detailPrefix).toBe('│     ')
   })
 })

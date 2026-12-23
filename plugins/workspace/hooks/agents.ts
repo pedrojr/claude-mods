@@ -2,6 +2,7 @@ import type { EngineInterface as Engine } from 'claude-code'
 
 import type { AgentView, SessionView } from '../types'
 import {
+  activityOf,
   agentIdOf,
   desktopLink,
   folderOf,
@@ -14,7 +15,7 @@ import {
   vscodeArgvs,
   vscodeLink,
 } from './sessions'
-import type { AgentMeta, RegistryRow } from './sessions'
+import type { Activity, AgentMeta, RegistryRow } from './sessions'
 
 // Prompt cache lifetime: 1 hour on subscriptions, 5 minutes on some API setups.
 export const CACHE_TTL_MS = 60 * 60 * 1000
@@ -29,6 +30,9 @@ let host: { configDir: string; isWindows: boolean; isMac: boolean } | null = nul
 // Each transcript's last line and each agent's meta, re-read only when the file changes.
 const lineCache = new Map<string, { mtimeMs: number; line: string | null }>()
 const metaCache = new Map<string, { mtimeMs: number; meta: AgentMeta | null }>()
+const activityCache = new Map<string, { mtimeMs: number; activity: Activity | null }>()
+
+const NO_ACTIVITY: Activity = { lastLine: null, prompt: null, result: null, tools: 0, recent: [], messages: [], startedAt: 0, endedAt: 0 }
 
 async function findHost($: Engine): Promise<typeof host> {
   if (host) return host
@@ -52,6 +56,15 @@ async function lineOf($: Engine, path: string, mtimeMs: number, size: number, si
   const line = size > MAX_TRANSCRIPT_BYTES ? null : lastLineOf(await $.fs.read(path), sidechain)
   lineCache.set(path, { mtimeMs, line })
   return line
+}
+
+/** A subagent's prompt, tools, messages and answer, from the cache while its file is unchanged. */
+async function activityFor($: Engine, path: string, mtimeMs: number, size: number): Promise<Activity | null> {
+  const cached = activityCache.get(path)
+  if (cached && cached.mtimeMs === mtimeMs) return cached.activity
+  const activity = size > MAX_TRANSCRIPT_BYTES ? null : activityOf(await $.fs.read(path))
+  activityCache.set(path, { mtimeMs, activity })
+  return activity
 }
 
 async function metaOf($: Engine, path: string, mtimeMs: number): Promise<AgentMeta | null> {
@@ -80,8 +93,25 @@ async function agentsOf($: Engine, dir: string, now: number): Promise<AgentView[
       const active = meta ? !meta.finished : false
       // Cold and finished: not drawn, so not read.
       if (!active && now - entry.mtimeMs >= CACHE_TTL_MS) return null
-      const lastLine = await lineOf($, `${dir}/${entry.name}`, entry.mtimeMs, entry.size, true).catch(() => null)
-      return { id, label: meta?.label ?? id, type: meta?.type ?? 'agent', active, lastAt: entry.mtimeMs, lastLine, parentId: null }
+      const activity = (await activityFor($, `${dir}/${entry.name}`, entry.mtimeMs, entry.size).catch(() => null)) ?? NO_ACTIVITY
+      return {
+        id,
+        label: meta?.label ?? id,
+        type: meta?.type ?? 'agent',
+        active,
+        lastAt: entry.mtimeMs,
+        lastLine: activity.lastLine,
+        parentId: null,
+        status: active ? 'running' : 'done',
+        model: meta?.model ?? null,
+        prompt: activity.prompt,
+        result: activity.result,
+        tools: activity.tools,
+        recent: activity.recent,
+        messages: activity.messages,
+        startedAt: activity.startedAt,
+        endedAt: activity.endedAt,
+      }
     }),
   )
   return views.filter((view): view is AgentView => view !== null)
@@ -91,6 +121,7 @@ async function agentsOf($: Engine, dir: string, now: number): Promise<AgentView[
 export async function readSessions($: Engine, now: number): Promise<SessionView[]> {
   if (lineCache.size > MAX_CACHED) lineCache.clear()
   if (metaCache.size > MAX_CACHED) metaCache.clear()
+  if (activityCache.size > MAX_CACHED) activityCache.clear()
   const found = await findHost($)
   if (!found) return []
   const { configDir } = found
@@ -133,13 +164,25 @@ export async function readSessions($: Engine, now: number): Promise<SessionView[
             const info = live.get(agent.id)
             if (!info) return agent
             const active = !['completed', 'failed', 'killed'].includes(info.status)
-            return { ...agent, label: info.description || agent.label, active, parentId: info.parentId ?? null }
+            const status = active ? 'running' : info.status === 'completed' ? 'done' : 'failed'
+            return { ...agent, label: info.description || agent.label, active, status, parentId: info.parentId ?? null }
           })
           // One just spawned may have no file yet.
           const filed = new Set(agents.map(agent => agent.id))
           for (const info of list) {
             if (filed.has(info.id) || ['completed', 'failed', 'killed'].includes(info.status)) continue
-            agents.push({ id: info.id, label: info.description || info.name || info.type, type: info.type, active: true, lastAt: now, lastLine: null, parentId: info.parentId ?? null })
+            agents.push({
+              ...NO_ACTIVITY,
+              id: info.id,
+              label: info.description || info.name || info.type,
+              type: info.type,
+              active: true,
+              lastAt: now,
+              parentId: info.parentId ?? null,
+              status: 'running',
+              model: null,
+              startedAt: now,
+            })
           }
         }
         return {

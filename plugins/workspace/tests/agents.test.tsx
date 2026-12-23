@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { shownSessions } from '../hooks/agents'
-import type { SessionView } from '../types'
+import type { AgentView, SessionView } from '../types'
 
 const NOW = 10_000_000
 
@@ -53,7 +53,7 @@ const session = (over: Partial<SessionView>): SessionView => ({
   ...over,
 })
 
-const agent = (id: string, active: boolean) => ({ id, label: id, type: 'Explore', active, lastAt: 0, lastLine: null, parentId: null })
+const agent = (id: string, active: boolean): AgentView => ({ id, label: id, type: 'Explore', active, lastAt: 0, lastLine: null, parentId: null, status: active ? 'running' : 'done', model: null, prompt: null, result: null, tools: 0, recent: [], messages: [], startedAt: 0, endedAt: 0 })
 
 test('every warm session stays listed in its order; idle agents hide behind a count', () => {
   const all = [
@@ -93,6 +93,10 @@ test('another active session shows, and its title opens it in the desktop app', 
     if (e.argv[0] === 'git') {
       return { value: { exitCode: 128, stdout: '', stderr: 'not a git repository', isStdoutTruncated: false, isStderrTruncated: false } }
     }
+    // The OS language probe at session start is not an open.
+    if (e.argv[0] === 'powershell') {
+      return { value: { exitCode: 0, stdout: 'en-US\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     opened.push([...e.argv])
     return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -128,4 +132,26 @@ test('another active session shows, and its title opens it in the desktop app', 
   await band.press({ key: 'open-workspace' })
   expect(panes).toBe(1)
   await band.unmount()
+})
+
+test('on a Portuguese system the pane is titled Sessões', async ($, on) => {
+  const titles: string[] = []
+  on('command.register', () => ({ value: { command: 'workspace' } }))
+  on('env.get', (_, e) => ({ value: e.name === 'OS' ? 'Windows_NT' : undefined }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pt-BR\r\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('session.id', () => ({ value: 'self' }))
+  on('agent.list', () => ({ value: [] }))
+  on('clock.now', () => ({ value: 0 }))
+  on('clock.every', () => ({ value: undefined }))
+  on('fs.list', () => ({ value: [] }))
+  on('ui.open', (_, e) => {
+    titles.push(String((e as { title?: string }).title))
+    return { value: { isPlaced: true } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'workspace', args: '' } as Parameters<typeof $.command.run>[0])
+  expect(titles).toEqual(['Sessões'])
 })
