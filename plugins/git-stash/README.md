@@ -2,6 +2,8 @@
 
 A side pane to manage git stashes, in the spirit of the Git Stash extension for VS Code. Open it with `/stash`.
 
+![git-stash pane with three stashes, one of them open](../../docs/images/git-stash.png)
+
 ## New stash
 
 - A label field. The label is the stash message (`git stash push -m`). Left empty, git names the stash after the last commit.

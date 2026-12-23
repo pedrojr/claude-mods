@@ -2,6 +2,8 @@
 
 A side pane to resolve merge conflicts by hand when Claude cannot, block by block, like VS Code's inline merge actions. Open it with `/conflicts`.
 
+![git-conflicts pane with one conflict block](../../docs/images/git-conflicts.png)
+
 ## When it shows up
 
 While files are in conflict and the pane is closed, a line sits above the prompt: `⚠ 2 files in conflict [Resolve] ×`. `Resolve` opens the pane; `×` hides the line until the set of conflicted files changes.

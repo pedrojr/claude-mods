@@ -29,9 +29,9 @@ The line above the prompt: the session and the week with time to reset, the cont
 
 ### workspace
 
-The Sessions pane: this session and its subagents, then the other sessions running on the machine.
+The Sessions pane: this session with its agents and subagents, then the other sessions running on the machine.
 
-![Sessions pane with three sessions and two subagents](docs/images/workspace.png)
+![Sessions pane with three sessions and their agents as a tree](docs/images/workspace.png)
 
 ### usage-report
 
@@ -50,6 +50,34 @@ The Audit tab of the pane `/advisor` opens, or a click on the `A`.
 The pane `/clean` opens, after a scan.
 
 ![disk-clean pane](docs/images/disk-clean.png)
+
+### git-changes
+
+The pane `/changes` opens, with one file's diff open and its hunk ready to stage.
+
+![git-changes pane with staged files, changes and an open diff](docs/images/git-changes.png)
+
+### git-stash
+
+The pane `/stash` opens: the files to stash at the top, the saved stashes below.
+
+![git-stash pane with three stashes, one of them open](docs/images/git-stash.png)
+
+### git-conflicts
+
+The pane `/conflicts` opens during a merge, with the current and incoming sides of a block.
+
+![git-conflicts pane with one conflict block](docs/images/git-conflicts.png)
+
+### git-history
+
+The pane `/history` opens: the repository log with its branch graph and one commit open.
+
+![git-history pane on the History tab](docs/images/git-history.png)
+
+The Blame tab, with the color of each hash showing the age of the lines.
+
+![git-history pane on the Blame tab](docs/images/git-history-blame.png)
 
 model-router has no picture: it shows only a `route <model>/<effort>` entry in the status line and the text of `/route`.
 

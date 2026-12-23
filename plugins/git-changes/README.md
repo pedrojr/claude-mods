@@ -2,6 +2,8 @@
 
 A side pane with the repository's pending changes, laid out like VS Code's Source Control view. Open it with `/changes`.
 
+![git-changes pane with staged files, changes and an open diff](../../docs/images/git-changes.png)
+
 ## What it shows
 
 - The branch, and how many commits it is ahead of and behind its upstream.

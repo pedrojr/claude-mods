@@ -2,7 +2,7 @@
 
 A side pane titled **Sessions** (**Sessões** on a Portuguese system) that lists the sessions, agents and subagents running on the machine, and shows how they talk to each other. Clicking one opens its chat.
 
-![Sessions pane with three sessions and two subagents](../../docs/images/workspace.png)
+![Sessions pane with three sessions and their agents as a tree](../../docs/images/workspace.png)
 
 ## What it lists
 
