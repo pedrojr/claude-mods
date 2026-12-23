@@ -686,11 +686,6 @@ export function habits(problems: readonly (Problem & { weight: number })[], sess
 /** What can change the model during a session without the person asking, from the merged settings. */
 export function modelSwitchers(settings: Readonly<Record<string, unknown>>, lang: Lang): string[] {
   const out: string[] = []
-  const plugins = settings.enabledPlugins
-  const enabled = typeof plugins === 'object' && plugins !== null ? Object.entries(plugins as Record<string, unknown>) : []
-  if (enabled.some(([k, v]) => k.startsWith('model-router@') && v === true)) {
-    out.push(lang === 'pt' ? 'model-router: escolhe modelo e effort a cada prompt e sobe o modelo quando preciso' : 'model-router: picks model and effort on each prompt and moves the model up when needed')
-  }
   if (settings.model === 'opusplan') {
     out.push(lang === 'pt' ? 'model "opusplan": opus no plan mode, sonnet fora dele' : 'model "opusplan": opus in plan mode, sonnet outside it')
   }

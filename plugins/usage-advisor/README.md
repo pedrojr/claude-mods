@@ -31,7 +31,7 @@ The icon is drawn in the terminal and the desktop app. VS Code draws nothing abo
 
 1. Audit
    - The current model and effort, the context window, and the preload as a share of the window.
-   - What can change the model during a session: model-router, the `opusplan` model, `availableModels`.
+   - What can change the model during a session: the `opusplan` model, `availableModels`.
    - A. Each item of the preload, largest first: memory files (CLAUDE.md and the files they import), each MCP server with its tool count, skill and agent descriptions, the system prompt and built-in tools. Highlights: MCP servers no recent session called, memory files over ~5k tokens, a set of memory files over ~10k, skill or agent descriptions over 250 tokens, and lines repeated across memory files.
    - B. The last 10 sessions of the project: turns, requests, input, output, cache write and cache read, cache hit rate, largest context, duration, models and effort.
    - C. The diagnosis: each problem with its tokens, how often it happens, its impact and the evidence.

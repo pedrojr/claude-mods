@@ -6,11 +6,6 @@
   "description": "A collection of small mods for Claude Code.",
   "plugins": [
     {
-      "name": "model-router",
-      "source": "./plugins/model-router",
-      "description": "Optional, off by default. Picks the model from the first prompt of a session and the effort on each prompt; the model only moves up when a later prompt needs it. Gives each subagent its own model and effort."
-    },
-    {
       "name": "usage-bar",
       "source": "./plugins/usage-bar",
       "description": "Compact one-line usage: session and week with percent, progress ring and time to reset, context fill, session cost and a prompt-cache countdown."

@@ -15,7 +15,6 @@ A collection of mods (plugins) for Claude Code. Each mod lives in its own folder
 | [git-stash](plugins/git-stash) | `/stash` opens a pane to stash the files you pick under a label, and to list stashes with their files and diffs, then apply, pop, drop or branch from one. |
 | [git-conflicts](plugins/git-conflicts) | `/conflicts` opens a pane to resolve merge, rebase, cherry-pick or revert conflicts block by block: take current, incoming, both, base, or edit the result by hand. A line above the prompt shows while files are in conflict. |
 | [git-history](plugins/git-history) | `/history [file] [lines]` opens a pane with the repository log and its branch graph, a file's commits, blame colored by age, and the history of a line range. |
-| [model-router](plugins/model-router) | Optional, not installed by default. Rates each prompt on two things: how capable the model must be (haiku, sonnet or opus) and how much checking the work needs (effort from low to xhigh). The first prompt locks the model, which only moves up when a later prompt needs it; the effort follows each prompt. A bare `ok` or `continue` is never rated. Subagents get their own model and effort. `/route` shows or overrides the choice, `/route eval` measures the router on 62 labeled prompts, and `/route log` lists your overrides. |
 
 ## What they look like
 
@@ -79,13 +78,9 @@ The Blame tab, with the color of each hash showing the age of the lines.
 
 ![git-history pane on the Blame tab](docs/images/git-history-blame.png)
 
-model-router has no picture: it shows only a `route <model>/<effort>` entry in the status line and the text of `/route`.
-
 ## Install
 
 Add the marketplace once, then install each mod you want. User scope makes a mod load in every session, desktop app included.
-
-The default set is usage-bar, workspace, usage-report, usage-advisor, disk-clean, git-changes, git-stash, git-conflicts and git-history. model-router is off by default because it changes the model and effort of your sessions; install it only if you want that.
 
 From a shell:
 
@@ -102,16 +97,10 @@ claude plugin install git-conflicts@claude-mods --scope user
 claude plugin install git-history@claude-mods --scope user
 ```
 
-To add model-router as well:
+To keep a mod installed but turned off:
 
 ```bash
-claude plugin install model-router@claude-mods --scope user
-```
-
-To keep it installed but turned off:
-
-```bash
-claude plugin disable model-router@claude-mods
+claude plugin disable usage-bar@claude-mods
 ```
 
 At the prompt of a Claude Code terminal session:
@@ -125,7 +114,7 @@ In the desktop app, where `/plugin` does not run: click **+** next to the prompt
 
 ### Installing with Claude
 
-When you ask Claude to install these mods, it should install usage-bar, workspace, usage-report, usage-advisor, disk-clean, git-changes, git-stash, git-conflicts and git-history without asking, then ask whether you also want model-router, and install it only on a yes.
+When you ask Claude to install these mods, it should install all nine without asking which ones.
 
 A mod loads when a session starts: sessions already open do not pick up a new install. To update later, run `claude plugin marketplace update claude-mods`, then start a new session.
 

@@ -34,7 +34,7 @@ function engine(on: On) {
   on('clock.now', () => ({ value: 1_000 }))
   on('env.get', (_, e) => ({ value: e.name === 'CLAUDE_CONFIG_DIR' ? '/cfg' : undefined }))
   on('session.cwd', () => ({ value: 'd:\\dev\\shop' }))
-  on('settings.read', () => ({ value: { enabledPlugins: { 'model-router@claude-mods': true } } }))
+  on('settings.read', () => ({ value: {} }))
   on('session.usage', () => ({
     value: { startedAt: 0, context: { window: 200_000, tokens: 20_000, breakdown: BREAKDOWN }, rateLimits: [] },
   }))

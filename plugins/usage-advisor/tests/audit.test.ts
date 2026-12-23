@@ -124,8 +124,8 @@ test('projectSlug names the folder as Claude Code does', () => {
   expect(projectSlug('d:\\dev\\claude-mods')).toBe('d--dev-claude-mods')
 })
 
-test('modelSwitchers reads model-router and opusplan from the settings', () => {
-  const found = modelSwitchers({ model: 'opusplan', enabledPlugins: { 'model-router@claude-mods': true } }, 'en')
+test('modelSwitchers reads opusplan and availableModels from the settings', () => {
+  const found = modelSwitchers({ model: 'opusplan', availableModels: ['opus', 'sonnet'] }, 'en')
   expect(found.length).toBe(2)
   expect(modelSwitchers({}, 'en')).toEqual([])
 })
