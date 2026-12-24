@@ -37,7 +37,8 @@ export const estimateTokens = (chars: number): number => Math.ceil(chars / 4)
 
 /** "61k", "1.2M", "850". */
 export function tokenLabel(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`
+  // From where rounding to thousands would read 1000k.
+  if (tokens >= 999_500) return `${(tokens / 1_000_000).toFixed(1)}M`
   if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`
   return String(Math.round(tokens))
 }

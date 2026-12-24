@@ -5,7 +5,7 @@
 //   <config>/projects/<slug>/<sessionId>.jsonl   one session, one JSON object a line
 
 import type { Audit, Basis, Lang, PreloadItem, Problem, Proposal, SessionRow } from '../types'
-import { BIG_OUTPUT_TOKENS, REREAD_MIN_TOKENS, WARM_CONTEXT_TOKENS, baseName, describeCall, estimateTokens, shortModel, tokenLabel } from './live'
+import { BIG_OUTPUT_TOKENS, REREAD_MIN_TOKENS, WARM_CONTEXT_TOKENS, baseName, describeCall, estimateTokens, isFullRead, shortModel, tokenLabel } from './live'
 
 /** How many recent sessions the audit reads. */
 export const SESSIONS_READ = 10
@@ -155,7 +155,7 @@ export function createSessionParser(id: string): { line: (raw: string) => void; 
       if (!call) continue
       const tokens = estimateTokens(resultChars(b.content))
       const path = typeof call.input.file_path === 'string' ? call.input.file_path : null
-      if (call.tool === 'Read' && path && call.input.offset === undefined && call.input.limit === undefined) {
+      if (call.tool === 'Read' && path && isFullRead(call.input)) {
         const r = reads.get(path) ?? { count: 0, tokens: 0 }
         reads.set(path, { count: r.count + 1, tokens })
       }

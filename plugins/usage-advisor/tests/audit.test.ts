@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { diagnose, duplicateLines, habits, modelSwitchers, parseSession, preloadOf, projectSlug, propose } from '../hooks/audit'
 import type { Breakdown } from '../hooks/audit'
-import { emptyLive, liveTips } from '../hooks/live'
+import { emptyLive, liveTips, tokenLabel } from '../hooks/live'
 import type { SessionRow } from '../types'
 
 const at = (minutes: number) => new Date(Date.UTC(2026, 10, 10, 12, 0) + minutes * 60_000).toISOString()
@@ -45,11 +45,21 @@ describe('parseSession', () => {
     expect(s.bigOutputs.map(o => o.what)).toEqual(['npm test', 'big.ts', 'big.ts'])
   })
 
+  test('two pages of one PDF are no whole-file re-read', () => {
+    const page = (id: string, pages: string) => ({ type: 'tool_use', id, name: 'Read', input: { file_path: '/p/spec.pdf', pages } })
+    const text = [assistant(0, {}, [page('p1', '1-5'), page('p2', '6-10')]), user(1, [result('p1', 20_000), result('p2', 20_000)])].join('\n')
+    expect(parseSession('s2', text).rereads).toEqual([])
+  })
+
   test('finds the cold start after the pause and the model switch', () => {
     expect(s.coldStarts).toEqual([{ idleMinutes: 69, tokens: 60_000 }])
     expect(s.modelSwitches).toBe(1)
     expect(s.mcpServers).toEqual(['github'])
   })
+})
+
+test('a count that rounds to a million reads 1.0M', () => {
+  expect([999_499, 999_500].map(tokenLabel)).toEqual(['999k', '1.0M'])
 })
 
 const BREAKDOWN: Breakdown = {
