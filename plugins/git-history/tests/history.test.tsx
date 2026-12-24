@@ -131,3 +131,41 @@ test('the pane lists the log, then blames a file Claude edited', async ($, on) =
   expect(await ui.find({ type: 'Text', text: /1111111/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('a target asked for while another is being read is the one that ends on screen', async ($, on) => {
+  const signal = () => {
+    let fire = (): void => {}
+    const fired = new Promise<void>(resolve => {
+      fire = resolve
+    })
+    return { fire, fired }
+  }
+  const [reading, released] = [signal(), signal()]
+  const logs: string[][] = []
+  on('command.register', () => ({ value: { command: 'history' } }))
+  on('session.cwd', () => ({ value: 'D:/repo' }))
+  on('env.get', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 0 }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('process.run', async (_, e) => {
+    if (e.argv.includes('rev-parse')) return ok('D:/repo\n')
+    if (!e.argv.includes('log')) return ok('')
+    logs.push([...e.argv])
+    reading.fire()
+    await released.fired
+    return ok(LOG)
+  })
+  const history = (args: string) => $.command.run({ command: 'history', args } as Parameters<typeof $.command.run>[0])
+  await $.session.start({ cwd: 'D:/repo', surface: 'desktop', isInteractive: true })
+  const first = history('')
+  await reading.fired
+  const second = history('src/a.ts')
+  // Each mount is a round trip through the engine: time for the second command to join the read.
+  for (let i = 0; i < 5; i += 1) await (await $.ui.mount({ ...PANE, surface: 'desktop' })).unmount()
+  released.fire()
+  await Promise.all([first, second])
+  expect(logs.length).toBe(2)
+  expect(logs[0]!.includes('src/a.ts')).toBe(false)
+  expect(logs[1]!.includes('src/a.ts')).toBe(true)
+})

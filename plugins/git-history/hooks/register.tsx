@@ -70,7 +70,8 @@ async function readTarget($: Engine): Promise<void> {
   const next: Snapshot = { ...EMPTY, isLoaded: true, root }
   if (root) {
     const git = gitIn($, root)
-    const tg = await read($, target)
+    // `read` answers what stood when this event began; an update that changes nothing answers the target of now.
+    const tg = await update($, target, x => x)
     const t = T[await read($, lang)]
     if (tg.mode === 'log' || !tg.path) next.log = await readLog(git, { path: tg.path, limit: LOG_LIMIT, graph: true })
     else if (tg.mode === 'blame') {
