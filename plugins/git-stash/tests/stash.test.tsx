@@ -61,6 +61,15 @@ describe('apply and drop', () => {
   })
 })
 
+test('a picked rename leaves the index first, then goes whole', async () => {
+  const calls: { args: readonly string[]; stdin?: string }[] = []
+  const git: Git = async (args, init) => (calls.push({ args, stdin: init?.stdin }), { ok: true, code: 0, out: '', err: '' })
+  await push(git, { message: '', paths: ['new.ts', 'old.ts'], renamed: ['new.ts', 'old.ts'], includeUntracked: false, keepIndex: false })
+  expect(calls[0]?.args).toEqual(['restore', '--staged', '--', 'new.ts', 'old.ts'])
+  expect(calls[1]?.args).toContain('--include-untracked')
+  expect(calls[1]?.stdin).toBe('new.ts\0old.ts')
+})
+
 const PANE = {
   plugin: 'git-stash',
   component: 'Pane',

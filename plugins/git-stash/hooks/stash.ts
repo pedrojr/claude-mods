@@ -76,13 +76,21 @@ export type PushOptions = {
   message: string
   /** Paths to stash; all pending changes when empty. */
   paths: readonly string[]
+  /** Both paths of each staged rename among them. */
+  renamed?: readonly string[]
   includeUntracked: boolean
   keepIndex: boolean
 }
 
-export function push(git: Git, o: PushOptions): Promise<GitResult> {
+export async function push(git: Git, o: PushOptions): Promise<GitResult> {
   const args = ['stash', 'push']
-  if (o.includeUntracked) args.push('--include-untracked')
+  const renamed = o.paths.length > 0 ? (o.renamed ?? []) : []
+  if (renamed.length > 0) {
+    // git refuses the old path of a staged rename: out of the index, it is a deletion plus an untracked file, and both go.
+    const r = await git(['restore', '--staged', '--', ...renamed])
+    if (!r.ok) return r
+  }
+  if (o.includeUntracked || renamed.length > 0) args.push('--include-untracked')
   if (o.keepIndex) args.push('--keep-index')
   if (o.message.trim()) args.push('-m', o.message.trim())
   if (o.paths.length === 0) return git(args)

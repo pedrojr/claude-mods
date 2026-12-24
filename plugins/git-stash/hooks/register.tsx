@@ -123,11 +123,12 @@ async function doPush($: Engine): Promise<void> {
   const isAll = picked.length === snap.pending.length
   const includeUntracked = snap.pending.some(p => p.isUntracked && picked.includes(p.path))
   // A rename goes with its old path, or the deletion of that one stays behind.
-  const paths = snap.pending.filter(p => picked.includes(p.path)).flatMap(p => (p.orig ? [p.path, p.orig] : [p.path]))
+  const renamed = snap.pending.filter(p => p.orig && picked.includes(p.path)).flatMap(p => [p.path, p.orig!])
+  const paths = [...new Set([...picked, ...renamed])]
   const label = v.label.trim()
   const ok = await act(
     $,
-    git => push(git, { message: label, paths: isAll ? [] : paths, includeUntracked, keepIndex: v.keepIndex }),
+    git => push(git, { message: label, paths: isAll ? [] : paths, renamed, includeUntracked, keepIndex: v.keepIndex }),
     t.pushed(label || picked.map(baseName).join(', ')),
   )
   if (ok) await update($, view, s => ({ ...s, picked: null, label: '' }))
