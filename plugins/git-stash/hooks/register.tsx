@@ -5,7 +5,7 @@ import type { Lang, PendingFile, Snapshot, StashFile, StashRow, ViewState } from
 import { baseName, dirName, gitIn, hunksText, parseDiff, readStatus, repoRoot } from './git'
 import type { Git, GitResult } from './git'
 import { osLang, T } from './i18n'
-import { apply, branchFrom, drop, listStashes, push, stashFileDiff, stashFiles } from './stash'
+import { apply, branchFrom, drop, hasConflicts, listStashes, push, refOf, stashFileDiff, stashFiles } from './stash'
 
 const PANE = 'git-stash'
 const COMMAND = 'stash'
@@ -27,7 +27,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 
 let poller: { cancel: () => void } | null = null
 let isOpen = false
-let isReading = false
+// The read under way, and whether something changed since it started.
+let reading: Promise<void> | null = null
+let isStale = false
 
 async function gitOf($: Engine): Promise<Git | null> {
   const root = (await read($, snapshot)).root ?? (await repoRoot(gitIn($, await $.session.cwd())))
@@ -40,35 +42,45 @@ function letterOf(index: string, work: string): string {
   return work !== '.' ? work : index
 }
 
-async function refresh($: Engine): Promise<void> {
-  if (isReading) return
-  isReading = true
-  try {
-    const root = await repoRoot(gitIn($, await $.session.cwd()))
-    const next: Snapshot = { ...EMPTY, isLoaded: true, root }
-    if (root) {
-      const git = gitIn($, root)
-      const status = await readStatus(git)
-      next.pending = (status?.files ?? [])
-        .filter(f => !f.conflict)
-        .map((f): PendingFile => ({ path: f.path, letter: letterOf(f.index, f.work), isUntracked: f.work === '?' }))
-      next.stashes = await listStashes(git)
-      // Forget picks and open rows that no longer exist.
-      const v = await read($, view)
-      const hashes = new Set(next.stashes.map(s => s.hash))
-      const paths = new Set(next.pending.map(p => p.path))
-      const cleaned: ViewState = {
-        ...v,
-        picked: v.picked === null ? null : v.picked.filter(p => paths.has(p)),
-        open: v.open.filter(h => hashes.has(h)),
-        openFiles: v.openFiles.filter(k => hashes.has(k.slice(0, k.indexOf(':')))),
+function refresh($: Engine): Promise<void> {
+  // A call during a read asks for one more read, so an action's own result is never missed.
+  isStale = true
+  reading ??= (async () => {
+    try {
+      while (isStale) {
+        isStale = false
+        await readAll($)
       }
-      if (!same(cleaned, v)) await update($, view, () => cleaned)
+    } finally {
+      reading = null
     }
-    if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
-  } finally {
-    isReading = false
+  })()
+  return reading
+}
+
+async function readAll($: Engine): Promise<void> {
+  const root = await repoRoot(gitIn($, await $.session.cwd()))
+  const next: Snapshot = { ...EMPTY, isLoaded: true, root }
+  if (root) {
+    const git = gitIn($, root)
+    const status = await readStatus(git)
+    next.pending = (status?.files ?? [])
+      .filter(f => !f.conflict)
+      .map((f): PendingFile => ({ path: f.path, ...(f.orig && f.index === 'R' ? { orig: f.orig } : {}), letter: letterOf(f.index, f.work), isUntracked: f.work === '?' }))
+    next.stashes = await listStashes(git)
+    // Forget picks and open rows that no longer exist.
+    const v = await read($, view)
+    const hashes = new Set(next.stashes.map(s => s.hash))
+    const paths = new Set(next.pending.map(p => p.path))
+    const cleaned = (s: ViewState): ViewState => ({
+      ...s,
+      picked: s.picked === null ? null : s.picked.filter(p => paths.has(p)),
+      open: s.open.filter(h => hashes.has(h)),
+      openFiles: s.openFiles.filter(k => hashes.has(k.slice(0, k.indexOf(':')))),
+    })
+    if (!same(cleaned(v), v)) await update($, view, cleaned)
   }
+  if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
 }
 
 function startPoll($: Engine): void {
@@ -95,8 +107,7 @@ async function act($: Engine, run: (git: Git) => Promise<GitResult>, done: strin
   const git = await gitOf($)
   if (!git) return false
   const r = await run(git)
-  const text = `${r.out}\n${r.err}`
-  if (/CONFLICT|conflict/.test(text)) await $.ui.toast(t.conflicts)
+  if (hasConflicts(r)) await $.ui.toast(t.conflicts)
   else if (!r.ok) await $.ui.toast(t.failed(r.err.split('\n').find(Boolean) ?? '?'))
   else await $.ui.toast(done)
   await refresh($)
@@ -111,33 +122,52 @@ async function doPush($: Engine): Promise<void> {
   if (picked.length === 0) return void (await $.ui.toast(t.pickSome))
   const isAll = picked.length === snap.pending.length
   const includeUntracked = snap.pending.some(p => p.isUntracked && picked.includes(p.path))
+  // A rename goes with its old path, or the deletion of that one stays behind.
+  const paths = snap.pending.filter(p => picked.includes(p.path)).flatMap(p => (p.orig ? [p.path, p.orig] : [p.path]))
   const label = v.label.trim()
   const ok = await act(
     $,
-    git => push(git, { message: label, paths: isAll ? [] : picked, includeUntracked, keepIndex: v.keepIndex }),
+    git => push(git, { message: label, paths: isAll ? [] : paths, includeUntracked, keepIndex: v.keepIndex }),
     t.pushed(label || picked.map(baseName).join(', ')),
   )
   if (ok) await update($, view, s => ({ ...s, picked: null, label: '' }))
+}
+
+/** Runs an action on a stash by the name it has now, not the one it had when drawn. */
+async function onStash($: Engine, s: StashRow, run: (git: Git, ref: string) => Promise<GitResult>, done: (ref: string) => string): Promise<void> {
+  const t = T[await read($, lang)]
+  const git = await gitOf($)
+  if (!git) return
+  const ref = await refOf(git, s.hash)
+  if (!ref) {
+    await $.ui.toast(t.gone(s.label || s.ref))
+    return refresh($)
+  }
+  await act($, g => run(g, ref), done(ref))
 }
 
 async function doDrop($: Engine, s: StashRow): Promise<void> {
   const t = T[await read($, lang)]
   const answer = await $.ui.ask(t.askDrop(s.label || s.ref), { options: [t.yes, t.no] }).catch(() => t.no)
   if (answer !== t.yes) return
-  await act($, git => drop(git, s.ref), t.dropped(s.ref))
+  await onStash($, s, drop, t.dropped)
 }
 
 async function doApply($: Engine, s: StashRow, pop: boolean): Promise<void> {
   const t = T[await read($, lang)]
   // Applying over pending edits to the same files ends in conflicts: ask first.
   const snap = await read($, snapshot)
-  const held = (await read($, files))[s.hash] ?? []
+  let held = (await read($, files))[s.hash]
+  if (!held) {
+    const git = await gitOf($)
+    held = git ? await stashFiles(git, s.hash) : []
+  }
   const overlap = held.some(f => snap.pending.some(p => p.path === f.path))
   if (overlap) {
     const answer = await $.ui.ask(t.askPop, { options: [t.go, t.no] }).catch(() => t.no)
     if (answer !== t.go) return
   }
-  await act($, git => apply(git, s.ref, pop), pop ? t.popped(s.ref) : t.applied(s.ref))
+  await onStash($, s, (git, ref) => apply(git, ref, pop), pop ? t.popped : t.applied)
 }
 
 async function toggleStash($: Engine, hash: string): Promise<void> {
@@ -309,7 +339,7 @@ export const register: Register = on => {
                   submitLabel="create"
                   onSubmit={name => {
                     const clean = name.trim()
-                    if (clean) void act($, git => branchFrom(git, clean, s.ref), t.branched(clean)).catch(ignore)
+                    if (clean) void onStash($, s, (git, ref) => branchFrom(git, clean, ref), () => t.branched(clean)).catch(ignore)
                   }}
                 />
               </Box>

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Git } from '../hooks/git'
-import { parseStashList, parseSubject, push } from '../hooks/stash'
+import { apply, hasConflicts, parseStashList, parseSubject, push, refOf } from '../hooks/stash'
 
 const US = '\x1f'
 const LIST = [
@@ -32,9 +32,32 @@ describe('push', () => {
     await push(git, { message: ' wip login ', paths: ['a.ts', 'new.txt'], includeUntracked: true, keepIndex: false })
     await push(git, { message: '', paths: [], includeUntracked: false, keepIndex: true })
     expect(calls).toEqual([
-      ['stash', 'push', '--include-untracked', '-m', 'wip login', '--', 'a.ts', 'new.txt'],
+      ['stash', 'push', '--include-untracked', '-m', 'wip login', '--pathspec-from-file=-', '--pathspec-file-nul'],
       ['stash', 'push', '--keep-index'],
     ])
+  })
+})
+
+describe('apply and drop', () => {
+  const bad = (err: string, out = '') => ({ ok: false, code: 1, out, err })
+
+  test('goes on without --index when git asks for it, and stops on real conflicts', async () => {
+    const calls: (readonly string[])[] = []
+    const refuse: Git = async args => (calls.push(args), args.includes('--index') ? bad('error: conflicts in index. Try without --index.') : { ok: true, code: 0, out: '', err: '' })
+    expect((await apply(refuse, 'stash@{0}', false)).ok).toBe(true)
+    expect(calls).toHaveLength(2)
+    const clash: Git = async () => bad('', 'Auto-merging a.ts\nCONFLICT (content): Merge conflict in a.ts\n')
+    expect(hasConflicts(await apply(clash, 'stash@{0}', true))).toBe(true)
+  })
+
+  test('a file named after conflicts is not a conflict', () => {
+    expect(hasConflicts({ ok: true, code: 0, out: 'modified: src/conflicts.ts', err: '' })).toBe(false)
+  })
+
+  test('finds a stash by its commit after the list moved', async () => {
+    const git: Git = async () => ({ ok: true, code: 0, out: LIST, err: '' })
+    expect(await refOf(git, 'bbb222')).toBe('stash@{1}')
+    expect(await refOf(git, 'ccc333')).toBeNull()
   })
 })
 
@@ -80,7 +103,7 @@ test('the pane stashes the picked file with its label, and drops a stash after a
   await ui.press({ key: 'pick:notes.txt' })
   await ui.input({ key: 'label', text: 'login wip' })
   const pushed = ran.find(a => a[1] === 'stash' && a[2] === 'push')
-  expect(pushed).toEqual(['git', 'stash', 'push', '-m', 'login wip', '--', 'src/a.ts'])
+  expect(pushed).toEqual(['git', 'stash', 'push', '-m', 'login wip', '--pathspec-from-file=-', '--pathspec-file-nul'])
 
   await ui.press({ key: 'drop:aaa111' })
   expect(ran.some(a => a[2] === 'drop' && a[3] === 'stash@{0}')).toBe(true)

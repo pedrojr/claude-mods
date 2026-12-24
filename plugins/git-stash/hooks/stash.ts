@@ -31,6 +31,14 @@ export async function listStashes(git: Git): Promise<StashRow[]> {
   return r.ok ? parseStashList(r.out) : []
 }
 
+/** What a stash is called now: `stash@{n}` moves as stashes come and go. Null once it is gone. */
+export async function refOf(git: Git, hash: string): Promise<string | null> {
+  return (await listStashes(git)).find(s => s.hash === hash)?.ref ?? null
+}
+
+/** Whether git stopped on conflicts. File names and the "conflicts in index" refusal do not count. */
+export const hasConflicts = (r: GitResult): boolean => !r.ok && /^CONFLICT /m.test(`${r.out}\n${r.err}`)
+
 /** The files a stash holds: tracked ones by `name-status` against its base, untracked ones from its third parent. */
 export async function stashFiles(git: Git, hash: string): Promise<StashFile[]> {
   const files: StashFile[] = []
@@ -41,7 +49,8 @@ export async function stashFiles(git: Git, hash: string): Promise<StashFile[]> {
       const cols = line.split('\t')
       const status = (cols[0] ?? '?')[0] ?? '?'
       const path = cols[cols.length - 1] ?? ''
-      files.push({ path, status, isUntracked: false })
+      const orig = status === 'R' ? cols[1] : undefined
+      files.push({ path, ...(orig ? { orig } : {}), status, isUntracked: false })
     }
   }
   const untracked = await git(['ls-tree', '-r', '--name-only', `${hash}^3`], { okCodes: [0, 128] })
@@ -58,7 +67,7 @@ const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 export async function stashFileDiff(git: Git, hash: string, file: StashFile): Promise<string> {
   const args = file.isUntracked
     ? ['diff', '--no-ext-diff', '--no-color', EMPTY_TREE, `${hash}^3`, '--', file.path]
-    : ['diff', '--no-ext-diff', '--no-color', '-M', `${hash}^1`, hash, '--', file.path]
+    : ['diff', '--no-ext-diff', '--no-color', '-M', `${hash}^1`, hash, '--', file.path, ...(file.orig ? [file.orig] : [])]
   const r = await git(args)
   return r.ok ? r.out : ''
 }
@@ -76,15 +85,16 @@ export function push(git: Git, o: PushOptions): Promise<GitResult> {
   if (o.includeUntracked) args.push('--include-untracked')
   if (o.keepIndex) args.push('--keep-index')
   if (o.message.trim()) args.push('-m', o.message.trim())
-  if (o.paths.length > 0) args.push('--', ...o.paths)
-  return git(args)
+  if (o.paths.length === 0) return git(args)
+  // On stdin: the command line has a length limit on Windows.
+  return git([...args, '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: o.paths.join('\0') })
 }
 
 /** Applies a stash, restoring what was staged as staged; falls back without `--index` when that cannot apply. */
 export async function apply(git: Git, ref: string, pop: boolean): Promise<GitResult> {
   const verb = pop ? 'pop' : 'apply'
   const r = await git(['stash', verb, '--index', ref])
-  if (r.ok || /conflict/i.test(r.out + r.err)) return r
+  if (r.ok || hasConflicts(r)) return r
   return git(['stash', verb, ref])
 }
 

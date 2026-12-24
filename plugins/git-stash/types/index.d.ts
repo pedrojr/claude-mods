@@ -19,10 +19,22 @@ export type StashRow = {
 }
 
 /** One file a stash holds. */
-export type StashFile = { path: string; status: string; isUntracked: boolean }
+export type StashFile = {
+  path: string
+  /** The old path of a rename. */
+  orig?: string
+  status: string
+  isUntracked: boolean
+}
 
 /** A pending file that can go into a new stash. */
-export type PendingFile = { path: string; letter: string; isUntracked: boolean }
+export type PendingFile = {
+  path: string
+  /** The old path of a staged rename: stashed along with the new one. */
+  orig?: string
+  letter: string
+  isUntracked: boolean
+}
 
 export type Snapshot = {
   isLoaded: boolean

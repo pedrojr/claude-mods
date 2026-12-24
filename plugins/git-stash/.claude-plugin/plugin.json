@@ -1,6 +1,6 @@
 {
   "name": "git-stash",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A side pane to stash picked files under a label and to list, open, apply, pop, drop or branch stashes. Open it with /stash.",
   "author": {
     "name": "pedrojr"
