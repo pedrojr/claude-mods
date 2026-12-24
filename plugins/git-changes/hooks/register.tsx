@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Engine, Register, RenderChildren } from 'claude-code'
 
 import type { FileRow, Lang, Side, Snapshot, ViewState } from '../types'
-import { applyHunk, commit, diffOf, discard, isStaged, isUnstaged, isUntracked, keyPath, keySide, letterOf, rowKey, stage, unstage } from './changes'
+import { applyHunk, commit, diffOf, discard, isStaged, isUnstaged, isUntracked, keyPath, keySide, letterOf, pathsOf, rowKey, stage, unstage } from './changes'
 import type { HunkAction } from './changes'
 import { baseName, countLines, dirName, gitIn, hunksText, parseDiff, readStatus, repoRoot } from './git'
 import type { Git } from './git'
@@ -30,7 +30,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 
 let poller: { cancel: () => void } | null = null
 let isOpen = false
-let isReading = false
+// The read under way, and whether something changed since it started.
+let reading: Promise<void> | null = null
+let isStale = false
 
 /** git at the repository's top folder, or null outside a repository. */
 async function gitOf($: Engine): Promise<Git | null> {
@@ -42,38 +44,53 @@ async function gitOf($: Engine): Promise<Git | null> {
 }
 
 /** Reads status and the open rows' diffs again; writes only what changed, so an idle poll redraws nothing. */
-async function refresh($: Engine): Promise<void> {
-  if (isReading) return
-  isReading = true
-  try {
-    const cwd = await $.session.cwd()
-    const root = await repoRoot(gitIn($, cwd))
-    const next: Snapshot = { ...EMPTY, isLoaded: true, root }
-    if (root) {
-      const git = gitIn($, root)
-      const status = await readStatus(git)
-      if (status) {
-        next.branch = status.branch
-        next.ahead = status.ahead
-        next.behind = status.behind
-        next.hasUpstream = status.upstream !== null
-        next.files = status.files.map(f => ({ path: f.path, ...(f.orig ? { orig: f.orig } : {}), index: f.index, work: f.work, conflict: f.conflict }))
+function refresh($: Engine): Promise<void> {
+  // A call during a read asks for one more read, so an action's own result is never missed.
+  isStale = true
+  reading ??= (async () => {
+    try {
+      while (isStale) {
+        isStale = false
+        await readAll($)
       }
-      // Rows still open keep their diff fresh; rows whose file left that side close.
-      const v = await read($, view)
-      const still = v.open.filter(key => next.files.some(f => f.path === keyPath(key) && (keySide(key) === 's' ? isStaged(f) : isUnstaged(f) || f.conflict)))
-      if (!same(still, v.open)) await update($, view, s => ({ ...s, open: still }))
-      const fresh: Record<string, string> = {}
-      for (const key of still) {
-        const f = next.files.find(x => x.path === keyPath(key))
-        if (f) fresh[key] = await diffOf(git, f, keySide(key))
-      }
-      if (!same(fresh, await read($, diffs))) await update($, diffs, () => fresh)
+    } finally {
+      reading = null
     }
-    if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
-  } finally {
-    isReading = false
+  })()
+  return reading
+}
+
+async function readAll($: Engine): Promise<void> {
+  const cwd = await $.session.cwd()
+  const root = await repoRoot(gitIn($, cwd))
+  const next: Snapshot = { ...EMPTY, isLoaded: true, root }
+  if (root) {
+    const git = gitIn($, root)
+    const status = await readStatus(git)
+    if (status) {
+      next.branch = status.branch
+      next.ahead = status.ahead
+      next.behind = status.behind
+      next.hasUpstream = status.upstream !== null
+      next.files = status.files.map(f => ({ path: f.path, ...(f.orig ? { orig: f.orig } : {}), index: f.index, work: f.work, conflict: f.conflict }))
+    }
+    // Rows still open keep their diff fresh; rows whose file left that side close.
+    const isThere = (key: string) => next.files.some(f => f.path === keyPath(key) && (keySide(key) === 's' ? isStaged(f) : isUnstaged(f) || f.conflict))
+    const v = await read($, view)
+    const still = v.open.filter(isThere)
+    if (!same(still, v.open)) await update($, view, s => ({ ...s, open: s.open.filter(isThere) }))
+    const fresh: Record<string, string> = {}
+    for (const key of still) {
+      const f = next.files.find(x => x.path === keyPath(key))
+      if (f) fresh[key] = await diffOf(git, f, keySide(key))
+    }
+    // A row opened during this read put its own diff here: it stays.
+    const { open } = await read($, view)
+    const kept = Object.entries(await read($, diffs)).filter(([key]) => open.includes(key) && !(key in fresh))
+    const all = { ...Object.fromEntries(kept), ...fresh }
+    if (!same(all, await read($, diffs))) await update($, diffs, () => all)
   }
+  if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
 }
 
 function startPoll($: Engine): void {
@@ -277,7 +294,7 @@ export const register: Register = on => {
                   +
                 </Button>
               ) : (
-                <Button key={`unstage:${key}`} plain onPress={() => void act($, git => unstage(git, [f.path])).catch(ignore)}>
+                <Button key={`unstage:${key}`} plain onPress={() => void act($, git => unstage(git, pathsOf([f]))).catch(ignore)}>
                   −
                 </Button>
               )}
@@ -394,7 +411,7 @@ export const register: Register = on => {
           t.staged,
           staged,
           's',
-          <Button key="unstage-all" plain onPress={() => void act($, git => unstage(git, staged.map(f => f.path))).catch(ignore)}>
+          <Button key="unstage-all" plain onPress={() => void act($, git => unstage(git, pathsOf(staged))).catch(ignore)}>
             <Text dimColor>{t.unstageAll}</Text>
           </Button>,
         )}

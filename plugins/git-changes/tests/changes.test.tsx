@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { applyHunk, letterOf } from '../hooks/changes'
+import { applyHunk, diffOf, discard, letterOf, pathsOf, stage, unstage } from '../hooks/changes'
 import { baseName, countLines, dirName, hunkPatch, hunksText, parseDiff, parseStatus } from '../hooks/git'
 import type { Git } from '../hooks/git'
 
@@ -91,6 +91,50 @@ describe('diff', () => {
     expect(calls[0]?.args).toEqual(['apply', '--whitespace=nowarn', '--recount', '--cached', '-'])
     expect(calls[0]?.stdin).toContain('ten and a half')
     expect(calls[1]?.args).toEqual(['apply', '--whitespace=nowarn', '--recount', '-R', '-'])
+  })
+})
+
+const OK = { ok: true, code: 0, out: '', err: '' }
+
+describe('files', () => {
+  const renamed = { path: 'new.ts', orig: 'old.ts', index: 'R', work: '.', conflict: false }
+
+  test('a rename goes in and out of the index with its old path', async () => {
+    const calls: (readonly string[])[] = []
+    const git: Git = async args => (calls.push(args), OK)
+    await unstage(git, pathsOf([renamed]))
+    await diffOf(git, renamed, 's')
+    expect(calls[1]).toEqual(['restore', '--staged', '--', 'new.ts', 'old.ts'])
+    expect(calls[2]?.slice(-3)).toEqual(['--', 'new.ts', 'old.ts'])
+  })
+
+  test('a hunk of a renamed file leaves the rename alone', () => {
+    const raw = ['diff --git a/old.ts b/new.ts', 'similarity index 90%', 'rename from old.ts', 'rename to new.ts', '--- a/old.ts', '+++ b/new.ts', '@@ -1 +1 @@', '-a', '+b', ''].join('\n')
+    expect(hunkPatch(parseDiff(raw), 0)).toBe('diff --git a/new.ts b/new.ts\n--- a/new.ts\n+++ b/new.ts\n@@ -1 +1 @@\n-a\n+b\n')
+  })
+
+  test('a failed unstage never falls back to deleting from the index', async () => {
+    const calls: (readonly string[])[] = []
+    const git: Git = async args => (calls.push(args), args[0] === 'restore' ? { ...OK, ok: false, code: 128 } : OK)
+    expect((await unstage(git, ['a.ts'])).ok).toBe(false)
+    expect(calls.some(a => a[0] === 'rm')).toBe(false)
+  })
+
+  test('a long list of paths is split over several calls', async () => {
+    const seen: string[] = []
+    let calls = 0
+    const git: Git = async args => {
+      calls++
+      seen.push(...args.slice(args.indexOf('--') + 1))
+      return OK
+    }
+    const paths = Array.from({ length: 1000 }, (_, i) => `src/some/folder/with/a/long/name/file-${i}.ts`)
+    await stage(git, paths)
+    expect(calls).toBeGreaterThan(1)
+    expect(seen).toEqual(paths)
+    calls = 0
+    await discard(git, [])
+    expect(calls).toBe(0)
   })
 })
 

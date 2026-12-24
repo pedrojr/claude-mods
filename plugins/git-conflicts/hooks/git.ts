@@ -125,11 +125,19 @@ export function parseDiff(raw: string): FileDiff {
   return diff
 }
 
+/** The header for a one-hunk patch. A rename's own header would move the file along with the hunk: it becomes a plain edit of the new path. */
+function headOf(head: readonly string[]): string[] {
+  if (!head.some(l => l.startsWith('rename from ') || l.startsWith('copy from '))) return [...head]
+  const to = head.find(l => l.startsWith('+++ '))?.slice(4) ?? ''
+  const from = to.replace(/^("?)b\//, '$1a/')
+  return [`diff --git ${from.replace(/\t$/, '')} ${to.replace(/\t$/, '')}`, `--- ${from}`, `+++ ${to}`]
+}
+
 /** A patch holding one hunk of a file's diff, for `git apply`. */
 export function hunkPatch(diff: FileDiff, index: number): string {
   const hunk = diff.hunks[index]
   if (!hunk) return ''
-  return [...diff.head, hunk.header, ...hunk.lines].join('\n') + '\n'
+  return [...headOf(diff.head), hunk.header, ...hunk.lines].join('\n') + '\n'
 }
 
 /** Text a `Code` element can draw: no carriage returns or other control characters but tab and newline. */

@@ -18,23 +18,45 @@ export function letterOf(f: FileRow, side: Side): string {
   return f.work === '?' ? 'U' : f.work
 }
 
+/** The paths of some rows, a rename's old one too: git needs both to see the rename. */
+export const pathsOf = (files: readonly FileRow[]): string[] => files.flatMap(f => (f.orig && f.index === 'R' ? [f.path, f.orig] : [f.path]))
+
+// Windows takes command lines of up to 32,767 characters.
+const MAX_ARGS_CHARS = 20_000
+
+/** Runs `args -- <paths>`, in as many calls as the paths need; stops at the first failure. */
+async function onPaths(git: Git, args: readonly string[], paths: readonly string[]): Promise<GitResult> {
+  let last: GitResult = { ok: true, code: 0, out: '', err: '' }
+  let i = 0
+  while (i < paths.length && last.ok) {
+    const batch: string[] = []
+    for (let size = 0; i < paths.length && (batch.length === 0 || size + paths[i]!.length < MAX_ARGS_CHARS); i++) {
+      batch.push(paths[i]!)
+      size += paths[i]!.length + 3
+    }
+    last = await git([...args, '--', ...batch])
+  }
+  return last
+}
+
 /** The raw diff of one row. Untracked files diff against nothing. */
 export async function diffOf(git: Git, f: FileRow, side: Side): Promise<string> {
-  const base = ['diff', '--no-ext-diff', '--no-color', '-M']
+  // No textconv: a hunk goes back to `git apply`, which needs the file's own text.
+  const base = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '-M']
   let r: GitResult
-  if (side === 's') r = await git([...base, '--cached', '--', f.path])
+  if (side === 's') r = await git([...base, '--cached', '--', ...pathsOf([f])])
   else if (isUntracked(f)) r = await git([...base, '--no-index', '--', '/dev/null', f.path], { okCodes: [0, 1] })
   else r = await git([...base, '--', f.path])
   return r.ok ? r.out : ''
 }
 
-export const stage = (git: Git, paths: readonly string[]) => git(['add', '-A', '--', ...paths])
+export const stage = (git: Git, paths: readonly string[]) => onPaths(git, ['add', '-A'], paths)
 
 /** Takes files out of the index; before the first commit there is no HEAD to restore from. */
 export async function unstage(git: Git, paths: readonly string[]): Promise<GitResult> {
-  const r = await git(['restore', '--staged', '--', ...paths])
-  if (r.ok) return r
-  return git(['rm', '--cached', '-r', '-q', '--', ...paths])
+  // Only then: after any other failure, `rm --cached` would stage the deletion of tracked files.
+  const head = await git(['rev-parse', '-q', '--verify', 'HEAD'])
+  return onPaths(git, head.ok ? ['restore', '--staged'] : ['rm', '--cached', '-r', '-q'], paths)
 }
 
 /** Throws away the working-tree changes: tracked files go back to the index, untracked ones are deleted. */
@@ -42,8 +64,8 @@ export async function discard(git: Git, files: readonly FileRow[]): Promise<GitR
   const untracked = files.filter(isUntracked).map(f => f.path)
   const tracked = files.filter(f => !isUntracked(f) && f.work !== '.').map(f => f.path)
   let last: GitResult = { ok: true, code: 0, out: '', err: '' }
-  if (tracked.length > 0) last = await git(['restore', '--worktree', '--', ...tracked])
-  if (last.ok && untracked.length > 0) last = await git(['clean', '-f', '-q', '--', ...untracked])
+  if (tracked.length > 0) last = await onPaths(git, ['restore', '--worktree'], tracked)
+  if (last.ok && untracked.length > 0) last = await onPaths(git, ['clean', '-f', '-q'], untracked)
   return last
 }
 
