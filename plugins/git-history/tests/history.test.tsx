@@ -96,7 +96,7 @@ test('the pane lists the log, then blames a file Claude edited', async ($, on) =
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.call', () => ({ result: {} }))
   on('process.run', (_, e) => {
-    const argv = e.argv.filter(a => !a.startsWith('core.') && !a.startsWith('color.') && a !== '-c')
+    const argv = e.argv.filter(a => !/^(core|color|diff|log)\./.test(a) && a !== '-c' && a !== '--literal-pathspecs')
     ran.push(argv)
     if (argv[1] === 'rev-parse') return ok('D:/repo\n')
     if (argv[1] === 'log') return ok(LOG)

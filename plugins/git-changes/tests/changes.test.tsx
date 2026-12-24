@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { applyHunk, letterOf } from '../hooks/changes'
-import { countLines, hunkPatch, hunksText, parseDiff, parseStatus } from '../hooks/git'
+import { baseName, countLines, dirName, hunkPatch, hunksText, parseDiff, parseStatus } from '../hooks/git'
 import type { Git } from '../hooks/git'
 
 const STATUS = [
@@ -59,6 +59,11 @@ describe('status', () => {
   })
 })
 
+test('a nested repository, printed with a slash at the end, keeps its name', () => {
+  expect([baseName('libs/vendor/'), dirName('libs/vendor/')]).toEqual(['vendor', 'libs'])
+  expect([baseName('a.ts'), dirName('a.ts')]).toEqual(['a.ts', ''])
+})
+
 describe('diff', () => {
   test('splits head and hunks, counts lines and draws without carriage returns', () => {
     const d = parseDiff(DIFF)
@@ -107,7 +112,7 @@ test('the pane lists staged and unstaged files, opens a diff and stages a file',
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.run', (_, e) => {
-    const argv = e.argv.filter(a => !a.startsWith('core.') && !a.startsWith('color.') && a !== '-c')
+    const argv = e.argv.filter(a => !/^(core|color|diff|log)\./.test(a) && a !== '-c' && a !== '--literal-pathspecs')
     ran.push(argv)
     if (argv[1] === 'rev-parse') return ok('D:/repo\n')
     if (argv.includes('status')) return ok(STATUS)

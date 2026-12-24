@@ -77,7 +77,7 @@ test('the pane shows a merge in progress and writes the incoming side of a block
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.run', (_, e) => {
-    const argv = e.argv.filter(a => !a.startsWith('core.') && !a.startsWith('color.') && a !== '-c')
+    const argv = e.argv.filter(a => !/^(core|color|diff|log)\./.test(a) && a !== '-c' && a !== '--literal-pathspecs')
     if (argv[1] === 'rev-parse' && argv[2] === '--show-toplevel') return ok('D:/repo\n')
     if (argv[1] === 'rev-parse' && argv.includes('MERGE_HEAD')) return ok('abc\n')
     if (argv[1] === 'rev-parse') return ok('', 1)

@@ -63,7 +63,7 @@ test('the pane stashes the picked file with its label, and drops a stash after a
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.run', (_, e) => {
-    const argv = e.argv.filter(a => !a.startsWith('core.') && !a.startsWith('color.') && a !== '-c')
+    const argv = e.argv.filter(a => !/^(core|color|diff|log)\./.test(a) && a !== '-c' && a !== '--literal-pathspecs')
     ran.push(argv)
     if (argv[1] === 'rev-parse') return ok('D:/repo\n')
     if (argv.includes('status')) return ok(STATUS)

@@ -5,10 +5,23 @@ import type { EngineInterface as Engine } from 'claude-code'
 export type GitResult = { ok: boolean; code: number; out: string; err: string }
 export type Git = (args: readonly string[], init?: { stdin?: string; okCodes?: readonly number[] }) => Promise<GitResult>
 
+// Set on every call, over the person's own configuration:
+// - literal pathspecs: `[id].ts` names that file, not `i.ts` and `d.ts` too;
+// - plain `a/` and `b/` prefixes, which `git apply` needs to read a hunk back;
+// - no signature lines in the middle of a log.
+const FIXED = [
+  '--literal-pathspecs',
+  '-c', 'core.quotepath=false',
+  '-c', 'color.ui=false',
+  '-c', 'diff.noprefix=false',
+  '-c', 'diff.mnemonicPrefix=false',
+  '-c', 'log.showSignature=false',
+]
+
 /** Runs git in `cwd`, never asking for credentials or an editor, with paths printed as they are. */
 export function gitIn($: Engine, cwd: string): Git {
   return async (args, init = {}) => {
-    const argv = ['git', '-c', 'core.quotepath=false', '-c', 'color.ui=false', ...args]
+    const argv = ['git', ...FIXED, ...args]
     const run = await $.process
       .run(argv, {
         cwd,
@@ -150,5 +163,7 @@ export function countLines(hunks: readonly Hunk[]): { added: number; removed: nu
 
 // ---------- paths ----------
 
-export const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
-export const dirName = (path: string): string => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+// git prints an untracked nested repository as `folder/`: the slash at the end is not part of the name.
+const bare = (path: string): string => path.replace(/\/+$/, '')
+export const baseName = (path: string): string => bare(path).slice(bare(path).lastIndexOf('/') + 1)
+export const dirName = (path: string): string => (bare(path).includes('/') ? bare(path).slice(0, bare(path).lastIndexOf('/')) : '')
