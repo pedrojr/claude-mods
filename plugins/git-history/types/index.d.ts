@@ -17,7 +17,12 @@ export type Commit = {
   graphAfter: string[]
 }
 
-export type CommitFile = { status: string; path: string }
+export type CommitFile = {
+  status: string
+  path: string
+  /** The old path of a rename or copy. */
+  orig?: string
+}
 
 /** A run of lines blame gives to one commit. */
 export type BlameChunk = {

@@ -35,40 +35,60 @@ const ignore = (): void => {}
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 let isOpen = false
+// The read under way, and whether the target changed since it started.
 let loading: Promise<void> | null = null
+let isStale = false
+// The repository of the last folder asked about, so each file Claude touches costs no git call.
+let known: { cwd: string; root: string | null } | null = null
 
 async function rootOf($: Engine): Promise<string | null> {
-  return (await read($, snapshot)).root ?? (await repoRoot(gitIn($, await $.session.cwd())))
+  const cwd = await $.session.cwd()
+  if (known?.cwd !== cwd) known = { cwd, root: await repoRoot(gitIn($, cwd)) }
+  return known.root
 }
 
 /** Reads what the target asks for: the log, a blame page or a range's history. */
-async function load($: Engine): Promise<void> {
-  if (loading) return loading
-  loading = (async () => {
-    const root = await repoRoot(gitIn($, await $.session.cwd()))
-    const next: Snapshot = { ...EMPTY, isLoaded: true, root }
-    if (root) {
-      const git = gitIn($, root)
-      const tg = await read($, target)
-      const t = T[await read($, lang)]
-      if (tg.mode === 'log' || !tg.path) next.log = await readLog(git, { path: tg.path, limit: LOG_LIMIT, graph: true })
-      else if (tg.mode === 'blame') {
-        const text = await $.fs.read(`${root}/${tg.path}`).catch(() => '')
-        next.total = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
-        const from = Math.min(tg.page * PAGE_LINES + 1, Math.max(1, next.total))
-        const to = Math.min(next.total, from + PAGE_LINES - 1)
-        if (next.total > 0) next.blame = await readBlame(git, tg.path, from, to)
-      } else {
-        const range = parseRange(tg.range)
-        if (range) next.lineLog = await readLineLog(git, tg.path, range.from, range.to, LINE_LIMIT)
-        else if (tg.range.trim()) next.error = t.badRange
+function load($: Engine): Promise<void> {
+  // A call during a read asks for one more: the target may have changed since that one started.
+  isStale = true
+  loading ??= (async () => {
+    try {
+      while (isStale) {
+        isStale = false
+        await readTarget($)
       }
+    } finally {
+      loading = null
     }
-    if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
-  })().finally(() => {
-    loading = null
-  })
+  })()
   return loading
+}
+
+async function readTarget($: Engine): Promise<void> {
+  known = null
+  const root = await rootOf($)
+  const next: Snapshot = { ...EMPTY, isLoaded: true, root }
+  if (root) {
+    const git = gitIn($, root)
+    const tg = await read($, target)
+    const t = T[await read($, lang)]
+    if (tg.mode === 'log' || !tg.path) next.log = await readLog(git, { path: tg.path, limit: LOG_LIMIT, graph: true })
+    else if (tg.mode === 'blame') {
+      const text = await $.fs.read(`${root}/${tg.path}`).catch(() => '')
+      next.total = text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
+      const from = Math.min(tg.page * PAGE_LINES + 1, Math.max(1, next.total))
+      const to = Math.min(next.total, from + PAGE_LINES - 1)
+      if (next.total > 0) next.blame = await readBlame(git, tg.path, from, to)
+    } else {
+      const range = parseRange(tg.range)
+      if (range) {
+        const found = await readLineLog(git, tg.path, range.from, range.to, LINE_LIMIT)
+        next.lineLog = found.rows
+        next.error = found.error
+      } else if (tg.range.trim()) next.error = t.badRange
+    }
+  }
+  if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
 }
 
 async function setTarget($: Engine, fn: (t: Target) => Target): Promise<void> {
@@ -123,12 +143,12 @@ async function loadCommit($: Engine, hash: string): Promise<void> {
   await update($, details, all => ({ ...all, [hash]: d }))
 }
 
-async function loadDiff($: Engine, hash: string, path: string): Promise<void> {
+async function loadDiff($: Engine, hash: string, path: string, orig?: string): Promise<void> {
   const key = `${hash}:${path}`
   if ((await read($, diffs))[key] !== undefined) return
   const git = await gitOf($)
   if (!git) return
-  const raw = await commitFileDiff(git, hash, path)
+  const raw = await commitFileDiff(git, hash, path, orig)
   await update($, diffs, all => ({ ...all, [key]: raw }))
 }
 
@@ -239,7 +259,9 @@ export const register: Register = on => {
     const commitBody = (hash: string) => {
       const d = info[hash]
       if (!d) return <Text dimColor>{t.loading}</Text>
-      const files = tg.path ? d.files.filter(f => f.path === tg.path) : d.files
+      const own = tg.path ? d.files.filter(f => f.path === tg.path) : []
+      // Before a rename the file has another name here: show the whole commit.
+      const files = own.length > 0 ? own : d.files
       return (
         <Box flexDirection="column" paddingLeft={2} marginBottom={1}>
           <Text wrap="wrap">{d.body}</Text>
@@ -250,7 +272,7 @@ export const register: Register = on => {
             return (
               <Box key={`cf:${key}`} flexDirection="column">
                 <Box flexDirection="row" justifyContent="space-between">
-                  <Button key={`cfile:${key}`} plain onPress={() => void toggle($, key, () => loadDiff($, hash, f.path)).catch(ignore)}>
+                  <Button key={`cfile:${key}`} plain onPress={() => void toggle($, key, () => loadDiff($, hash, f.path, f.orig)).catch(ignore)}>
                     <Text dimColor>{isFileOpen ? '▾ ' : '▸ '}</Text>
                     {baseName(f.path)}
                     {dirName(f.path) ? <Text dimColor> {dirName(f.path)}</Text> : null}

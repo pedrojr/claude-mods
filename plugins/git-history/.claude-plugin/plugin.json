@@ -1,6 +1,6 @@
 {
   "name": "git-history",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A side pane with git history and blame: the repository graph, a file's commits, who changed each line with age colors, and the history of a line range. Open it with /history [file] [lines].",
   "author": {
     "name": "pedrojr"

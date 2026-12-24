@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { ageText, parseBlame, parseLog, parseRange, repoPath } from '../hooks/history'
+import type { Git } from '../hooks/git'
+import { ageText, parseBlame, parseLog, parseRange, readCommit, readLineLog, repoPath } from '../hooks/history'
 
 const RS = '\x1e'
 const US = '\x1f'
@@ -49,6 +50,20 @@ describe('blame', () => {
       ['1111111', 4, ['end']],
     ])
     expect(chunks[0]).toMatchObject({ author: 'Ana', summary: 'first commit', time: 1794158202000 })
+  })
+})
+
+describe('commits', () => {
+  test('a rename keeps its old path, and a merge lists what it brought in', async () => {
+    const calls: (readonly string[])[] = []
+    const git: Git = async args => (calls.push(args), { ok: true, code: 0, out: args.includes('--name-status') ? 'M\ta.ts\nR090\told.ts\tnew.ts\n' : 'msg\n', err: '' })
+    expect((await readCommit(git, 'abc')).files).toEqual([{ status: 'M', path: 'a.ts' }, { status: 'R', path: 'new.ts', orig: 'old.ts' }])
+    expect(calls[1]).toContain('--first-parent')
+  })
+
+  test('a range past the end says so in git\'s words', async () => {
+    const git: Git = async () => ({ ok: false, code: 128, out: '', err: 'fatal: file a.ts has only 21 lines' })
+    expect(await readLineLog(git, 'a.ts', 900, 910, 40)).toEqual({ rows: [], error: 'file a.ts has only 21 lines' })
   })
 })
 

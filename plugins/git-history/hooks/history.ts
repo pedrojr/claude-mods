@@ -29,7 +29,7 @@ export type LogQuery = { path: string | null; limit: number; graph: boolean }
 
 export async function readLog(git: Git, q: LogQuery): Promise<Commit[]> {
   const args = ['log', `--format=${FORMAT}`, `-n`, String(q.limit), '--date-order']
-  if (q.graph && !q.path) args.push('--graph', '--all')
+  if (q.graph && !q.path) args.push('--graph', '--exclude=refs/stash', '--all')
   if (q.path) args.push('--follow', '--', q.path)
   const r = await git(args)
   return r.ok ? parseLog(r.out) : []
@@ -79,26 +79,26 @@ export async function readBlame(git: Git, path: string, from: number, to: number
 /** The full message and the files a commit changed. */
 export async function readCommit(git: Git, hash: string): Promise<{ body: string; files: CommitFile[] }> {
   const body = await git(['show', '-s', '--format=%B', hash])
-  const names = await git(['show', '--format=', '--name-status', '-M', hash])
+  const names = await git(['show', '--format=', '--name-status', '-M', '--first-parent', hash])
   const files: CommitFile[] = []
   for (const line of names.out.split('\n')) {
     if (!line.trim()) continue
     const cols = line.split('\t')
-    files.push({ status: (cols[0] ?? '?')[0] ?? '?', path: cols[cols.length - 1] ?? '' })
+    files.push({ status: (cols[0] ?? '?')[0] ?? '?', path: cols[cols.length - 1] ?? '', ...(cols.length > 2 ? { orig: cols[1] } : {}) })
   }
   return { body: body.out.trim(), files }
 }
 
 /** One file's diff in a commit, against its first parent (the root commit against nothing). */
-export async function commitFileDiff(git: Git, hash: string, path: string): Promise<string> {
-  const r = await git(['show', '--format=', '--no-ext-diff', '--no-color', '-M', '--first-parent', hash, '--', path])
+export async function commitFileDiff(git: Git, hash: string, path: string, orig?: string): Promise<string> {
+  const r = await git(['show', '--format=', '--no-ext-diff', '--no-color', '-M', '--first-parent', hash, '--', path, ...(orig ? [orig] : [])])
   return r.ok ? r.out : ''
 }
 
-/** `git log -L` for a range of lines: each commit with the diff of just those lines. */
-export async function readLineLog(git: Git, path: string, from: number, to: number, limit: number): Promise<{ commit: Commit; diff: string }[]> {
+/** `git log -L` for a range of lines: each commit with the diff of just those lines, or git's own words on why not. */
+export async function readLineLog(git: Git, path: string, from: number, to: number, limit: number): Promise<{ rows: { commit: Commit; diff: string }[]; error: string }> {
   const r = await git(['log', `--format=${FORMAT}`, '-n', String(limit), `-L${from},${to}:${path}`])
-  if (!r.ok) return []
+  if (!r.ok) return { rows: [], error: (r.err.split('\n').find(Boolean) ?? '').replace(/^fatal: /, '') }
   const out: { commit: Commit; diff: string }[] = []
   for (const piece of r.out.split(RS).slice(1)) {
     const nl = piece.indexOf('\n')
@@ -106,7 +106,7 @@ export async function readLineLog(git: Git, path: string, from: number, to: numb
     const commit = parseLog(RS + head)[0]
     if (commit) out.push({ commit, diff: nl < 0 ? '' : piece.slice(nl + 1).trim() })
   }
-  return out
+  return { rows: out, error: '' }
 }
 
 /** `10-40`, `10,40`, `10` (one line) or `10+5` (five lines from 10); null when it is none of these. */
