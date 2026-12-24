@@ -7,7 +7,16 @@ import type { Count, Lang, Report, SessionUsage, Tokens } from '../types'
 import { T } from './i18n'
 
 /** One API response, counted once even when its blocks span several lines. */
-export type MessageRow = { model: string; effort: string | null; tokens: Tokens; at: number }
+export type MessageRow = {
+  model: string
+  effort: string | null
+  tokens: Tokens
+  at: number
+  /** The part of `tokens.cacheWrite` written to the 5-minute cache, as subagents do; the rest went to the 1-hour one. */
+  cacheWrite5m: number
+  /** Answered in fast mode, billed at twice the price. */
+  isFast: boolean
+}
 
 /** One tool call and how it ended; `outcome` is null while no result is filed. */
 export type CallRow = { tool: string; outcome: 'ok' | 'error' | 'denied' | null }
@@ -28,37 +37,59 @@ export type FileStats = {
   firstPrompt: string | null
 }
 
-/** Dollars per million tokens. Cache writes at the 1-hour rate (2x input) Claude Code uses on subscriptions. */
-type Price = { input: number; output: number; cacheRead: number; cacheWrite: number }
+/** Dollars per million tokens. A cache write costs 1.25x the input price for 5 minutes and 2x for 1 hour. */
+type Price = { input: number; output: number; cacheRead: number; long?: Price }
 
-const price = (input: number, output: number, cacheRead = input / 10): Price => ({ input, output, cacheRead, cacheWrite: input * 2 })
+const price = (input: number, output: number, cacheRead = input / 10): Price => ({ input, output, cacheRead })
+
+/** Haiku 5.5 has a second price for a prompt over this many tokens, cache included. */
+const LONG_PROMPT_TOKENS = 100_000
 
 /** First-party API list prices, by model id prefix; the longest matching prefix wins. */
 export const PRICES: Readonly<Record<string, Price>> = {
   'claude-fable-5-2': price(8, 40, 0.2),
-  'claude-fable-5-1': price(10, 50),
+  'claude-fable-5-1': price(10, 50, 0.25),
   'claude-fable-5': price(10, 50),
   'claude-mythos-5-2': price(8, 40, 0.2),
+  'claude-mythos-5-1': price(10, 50, 0.25),
   'claude-mythos-5': price(10, 50),
+  'claude-opus-5-6': price(4, 20, 0.2),
   'claude-opus-5-5': price(4, 20, 0.2),
   'claude-opus-5': price(5, 25),
   'claude-opus-4': price(5, 25),
+  'claude-opus-4-1': price(15, 75),
+  // Opus 4 itself, whose id goes straight to its date.
+  'claude-opus-4-2025': price(15, 75),
+  'claude-sonnet-5-6': price(2, 10, 0.1),
   'claude-sonnet-5-5': price(2, 10, 0.1),
   'claude-sonnet-5': price(2, 10),
   'claude-sonnet-4': price(3, 15),
-  'claude-haiku-5-5': price(0.1, 0.5),
+  'claude-haiku-5-5': { ...price(0.1, 0.5), long: price(0.5, 2.5) },
   'claude-haiku-4': price(1, 5),
 }
 
 /** Estimated list-price cost of a response; 0 for a model not in the table. */
-export function costOf(model: string, t: Tokens): number {
+export function costOf(model: string, t: Tokens, cacheWrite5m = 0, isFast = false): number {
   const key = Object.keys(PRICES)
     .filter(k => model.startsWith(k))
     .sort((a, b) => b.length - a.length)[0]
   if (!key) return 0
-  const p = PRICES[key]!
-  return (t.input * p.input + t.output * p.output + t.cacheRead * p.cacheRead + t.cacheWrite * p.cacheWrite) / 1_000_000
+  const base = PRICES[key]!
+  const p = base.long && t.input + t.cacheRead + t.cacheWrite > LONG_PROMPT_TOKENS ? base.long : base
+  const short = Math.min(cacheWrite5m, t.cacheWrite)
+  const writes = (short * 1.25 + (t.cacheWrite - short) * 2) * p.input
+  return ((t.input * p.input + t.output * p.output + t.cacheRead * p.cacheRead + writes) * (isFast ? 2 : 1)) / 1_000_000
 }
+
+const costOfRow = (m: MessageRow): number => costOf(m.model, m.tokens, m.cacheWrite5m, m.isFast)
+
+/** Two readings of the same response as one. */
+const mergeRows = (a: MessageRow, b: MessageRow): MessageRow => ({
+  ...a,
+  tokens: maxTokens(a.tokens, b.tokens),
+  cacheWrite5m: Math.max(a.cacheWrite5m, b.cacheWrite5m),
+  isFast: a.isFast || b.isFast,
+})
 
 /** Share of the input tokens read from the prompt cache. */
 export const cacheHitRate = (t: Tokens): number => {
@@ -83,6 +114,8 @@ type Usage = {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  cache_creation?: { ephemeral_5m_input_tokens?: number }
+  speed?: string
 }
 type Block = { type?: string; id?: string; name?: string; tool_use_id?: string; is_error?: boolean; text?: string }
 type Line = {
@@ -155,9 +188,15 @@ export function createParser(dayStart: number, sidechain = false): { line: (raw:
         const seen = stats.messages[id]
         // A response's blocks are written one line each, and an early line can
         // carry the usage as it stood mid-stream: keep the largest reading.
-        stats.messages[id] = seen
-          ? { ...seen, tokens: maxTokens(seen.tokens, tokens) }
-          : { model, effort: typeof line.effort === 'string' ? line.effort : null, at, tokens }
+        const row: MessageRow = {
+          model,
+          effort: typeof line.effort === 'string' ? line.effort : null,
+          at,
+          tokens,
+          cacheWrite5m: num(u.cache_creation?.ephemeral_5m_input_tokens),
+          isFast: u.speed === 'fast',
+        }
+        stats.messages[id] = seen ? mergeRows(seen, row) : row
       }
       if (Array.isArray(content)) {
         for (const block of content) {
@@ -262,7 +301,7 @@ function topSessions(files: readonly FileInput[], limit: number): SessionUsage[]
     }
     for (const [id, row] of Object.entries(file.stats.messages)) {
       const seen = entry.messages.get(id)
-      entry.messages.set(id, seen ? { ...seen, tokens: maxTokens(seen.tokens, row.tokens) } : row)
+      entry.messages.set(id, seen ? mergeRows(seen, row) : row)
     }
     by.set(file.sessionId, entry)
   }
@@ -275,7 +314,7 @@ function topSessions(files: readonly FileInput[], limit: number): SessionUsage[]
     for (const m of entry.messages.values()) {
       const t = totalOf(m.tokens)
       tokens += t
-      cost += costOf(m.model, m.tokens)
+      cost += costOfRow(m)
       bump(perModel, m.model, t)
     }
     const model = ranked(perModel)[0]?.name ?? ''
@@ -303,7 +342,7 @@ export function report(files: readonly FileInput[], dayStart: number, now: numbe
     for (const id of ids) {
       const row = s.messages[id]!
       const seen = messages.get(id)
-      messages.set(id, seen ? { ...seen, tokens: maxTokens(seen.tokens, row.tokens) } : row)
+      messages.set(id, seen ? mergeRows(seen, row) : row)
     }
     for (const [id, call] of Object.entries(s.calls)) {
       const seen = calls.get(id)
@@ -321,7 +360,7 @@ export function report(files: readonly FileInput[], dayStart: number, now: numbe
   const costByModel = new Map<string, number>()
   let costUsd = 0
   for (const m of messages.values()) {
-    const cost = costOf(m.model, m.tokens)
+    const cost = costOfRow(m)
     costUsd += cost
     costByModel.set(m.model, (costByModel.get(m.model) ?? 0) + cost)
     const own = byModel.get(m.model) ?? emptyTokens()
@@ -369,8 +408,9 @@ export function report(files: readonly FileInput[], dayStart: number, now: numbe
 /** 1234 → 1.2k, 2_500_000 → 2.5M. */
 export function compact(n: number): string {
   if (n < 1000) return String(n)
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`
-  return `${(n / 1_000_000).toFixed(n < 10_000_000 ? 1 : 0)}M`
+  // The limits sit where rounding would reach the next size: 999_600 is 1.0M, not 1000k.
+  if (n < 999_500) return `${(n / 1000).toFixed(n < 9_950 ? 1 : 0)}k`
+  return `${(n / 1_000_000).toFixed(n < 9_950_000 ? 1 : 0)}M`
 }
 
 export const percent = (part: number, whole: number): string => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : '0%')

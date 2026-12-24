@@ -52,7 +52,7 @@ The day starts at local midnight; the 7-day view starts at midnight six days ago
 
 - **Tokens:** input, output, cache read and cache write, summed from each API response's `usage`. A response split over several transcript lines counts once.
 - **Cache hit:** the share of input tokens read from the prompt cache (cache read divided by input, cache read and cache write). Green from 80%, yellow from 50%.
-- **Estimated cost:** each response priced at the first-party API list price of its model (cache writes at the 1-hour rate, twice the input price). On a subscription you are not billed this; it shows what the same use would cost on the API. Models missing from the `PRICES` table in `hooks/stats.ts` count as $0.
+- **Estimated cost:** each response priced at the first-party API list price of its model (cache writes at 1.25 times the input price for the 5-minute cache and twice for the 1-hour one, fast mode at double). On a subscription you are not billed this; it shows what the same use would cost on the API. Models missing from the `PRICES` table in `hooks/stats.ts` count as $0.
 - **Models:** API responses per model, with that model's total tokens and estimated cost.
 - **Top sessions:** the five sessions that used the most tokens, their subagents included. Each one is named by its title, else its first prompt, else its folder. The model shown is the one that used most of its tokens.
 - **Effort:** API responses per effort level (`low`, `medium`, `high`, ...). Responses with no effort recorded show as `default`.

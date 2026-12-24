@@ -122,6 +122,7 @@ describe('the report', () => {
     expect(compact(950)).toBe('950')
     expect(compact(1234)).toBe('1.2k')
     expect(compact(2_500_000)).toBe('2.5M')
+    expect([9_960, 999_499, 999_600, 9_960_000].map(compact)).toEqual(['10k', '999k', '1.0M', '10M'])
     expect(agentTypeOf('{"agentType":"Explore"}')).toBe('Explore')
     expect(agentTypeOf('not json')).toBe('agent')
     expect(toolName('mcp__ccd_turn__update_plan')).toBe('update_plan')
@@ -136,13 +137,33 @@ describe('cost, cache hit, top sessions and period', () => {
   const prompt = (text: string, h = 1) => JSON.stringify({ type: 'user', timestamp: at(h), message: { content: text } })
   const title = (text: string) => JSON.stringify({ type: 'custom-title', customTitle: text, sessionId: 's' })
 
+  const cents = (n: number) => Math.round(n * 1e6) / 1e6
+
   test('prices by model prefix; unknown models cost nothing', () => {
     const t = { input: 1_000_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }
     expect(costOf('claude-opus-5-5', t)).toBe(24)
     expect(costOf('claude-sonnet-5-5', t)).toBe(12)
-    expect(Math.round((costOf('claude-haiku-5-5', t)) * 1e9) / 1e9).toBe(0.6)
+    expect(cents(costOf('claude-haiku-5-5', { ...t, input: 100_000 }))).toBe(0.51)
     expect(costOf('claude-opus-4-8', t)).toBe(30)
+    expect(costOf('claude-opus-4-1-20250805', t)).toBe(90)
+    expect(costOf('claude-opus-4-20250514', t)).toBe(90)
+    expect(costOf('claude-opus-5-6', t)).toBe(24)
+    expect(costOf('claude-sonnet-5-6', t)).toBe(12)
+    expect(costOf('claude-opus-5-6', t, 0, true)).toBe(48)
     expect(costOf('gpt-x', t)).toBe(0)
+  })
+
+  test('a 5-minute cache write is priced under a 1-hour one', () => {
+    const usage = { cache_creation_input_tokens: 1_000_000, cache_creation: { ephemeral_5m_input_tokens: 600_000, ephemeral_1h_input_tokens: 400_000 } }
+    const stats = parseTranscript(reply('w', 'claude-opus-5-6', usage), DAY)
+    // 600k × $4 × 1.25 + 400k × $4 × 2.
+    expect(cents(report([{ kind: 'session', stats }], DAY, DAY + 1, 0).costUsd)).toBe(6.2)
+  })
+
+  test('Haiku 5.5 costs more past a 100k prompt', () => {
+    const t = { input: 0, output: 1_000_000, cacheRead: 100_000, cacheWrite: 0 }
+    expect(cents(costOf('claude-haiku-5-5', t))).toBe(0.501)
+    expect(cents(costOf('claude-haiku-5-5', { ...t, cacheRead: 200_000 }))).toBe(2.51)
   })
 
   test('cache hit is the share of input read from the cache', () => {
