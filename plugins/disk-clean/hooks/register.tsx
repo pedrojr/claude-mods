@@ -31,6 +31,10 @@ let places: Places | null = null
 const found = new Map<string, Found>()
 let items: Item[] = []
 let running: Promise<unknown> | null = null
+// `read` answers what stood when its event began, so what may change during a long scan or
+// a question is kept here too: the age asked for last, and how many scans have started.
+let wantedDays: number | null = null
+let scans = 0
 let showDetails = false
 
 const slash = (p: string): string => p.replace(/\\/g, '/').replace(/\/+$/, '')
@@ -84,7 +88,7 @@ const viewOf = (item: Item, f: Found): ItemView => ({ id: item.id, group: item.g
 /** Scans, and again from the start when the age changes meanwhile: the list must match the age on screen. */
 async function runScan($: Engine): Promise<void> {
   for (;;) {
-    const { days } = await read($, settings)
+    const days = wantedDays ?? (await read($, settings)).days
     if (await scanFor($, days)) return
   }
 }
@@ -92,7 +96,8 @@ async function runScan($: Engine): Promise<void> {
 /** One scan for `days`; false when the age changed before it ended. */
 async function scanFor($: Engine, days: number): Promise<boolean> {
   const p = await findPlaces($)
-  const isStale = async (): Promise<boolean> => (await read($, settings)).days !== days
+  const isStale = (): boolean => wantedDays !== null && wantedDays !== days
+  scans += 1
   items = allItems(p, days)
   found.clear()
   const startedAt = await $.clock.now()
@@ -104,7 +109,7 @@ async function scanFor($: Engine, days: number): Promise<boolean> {
   const views: ItemView[] = []
   await update($, snapshot, (): Snapshot => ({ ...EMPTY, phase: 'scanning', total: items.length, scannedAt: startedAt }))
   for (const [i, item] of items.entries()) {
-    if (await isStale()) return false
+    if (isStale()) return false
     const label = item.label[l]
     tick({ done: i, current: label })
     const f = await scan(fs, item.specs, { now: startedAt, seen, protectedRoots: roots }).catch(
@@ -115,7 +120,7 @@ async function scanFor($: Engine, days: number): Promise<boolean> {
     views.push(viewOf(item, f))
     await update($, snapshot, s => ({ ...s, done: i + 1, current: label, items: [...views] }))
   }
-  if (await isStale()) return false
+  if (isStale()) return false
   await update($, snapshot, (s): Snapshot => ({ ...s, phase: 'scanned', done: items.length, current: '', items: [...views] }))
   return true
 }
@@ -166,8 +171,8 @@ async function runClean($: Engine, ids: readonly string[]): Promise<{ freed: num
 }
 
 async function saveSettings($: Engine, change: (s: Prefs) => Prefs): Promise<Prefs> {
-  await update($, settings, change)
-  const next = await read($, settings)
+  const next = await update($, settings, change)
+  wantedDays = next.days
   await $.store.set(STORE_SETTINGS, next).catch(ignore)
   return next
 }
@@ -200,7 +205,8 @@ async function toggle($: Engine, ids: readonly string[], value: boolean): Promis
 async function confirmAndClean($: Engine): Promise<string> {
   const t = T[await read($, lang)]
   if (running) return t.busy
-  const { phase, scannedAt } = await read($, snapshot)
+  const asked = scans
+  const { phase } = await read($, snapshot)
   if (phase !== 'scanned' || found.size === 0) return t.stale
   const { ids, bytes } = await checkedOf($)
   if (ids.length === 0) return t.nothing
@@ -208,7 +214,7 @@ async function confirmAndClean($: Engine): Promise<string> {
   if (answer !== t.yes) return t.cancelled
   if (running) return t.busy
   // Scanned again while the question was open: the answer was about another list.
-  if ((await read($, snapshot)).scannedAt !== scannedAt) return t.stale
+  if (scans !== asked) return t.stale
   const run = exclusive(() => runClean($, ids))
   if (!run) return t.busy
   const r = await run
@@ -219,7 +225,8 @@ async function confirmAndClean($: Engine): Promise<string> {
 async function reportText($: Engine): Promise<string> {
   const l = await read($, lang)
   const t = T[l]
-  const { items: views } = await read($, snapshot)
+  // The scan may have been another event's: an update that changes nothing answers the list of now.
+  const { items: views } = await update($, snapshot, s => ({ ...s }))
   if (views.length === 0) return t.nothing
   const { selection } = await read($, settings)
   const byId = new Map(items.map(i => [i.id, i]))
