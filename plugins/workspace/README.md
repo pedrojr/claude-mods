@@ -8,7 +8,7 @@ A side pane titled **Sessions** (**Sessões** on a Portuguese system) that lists
 
 - Sessions from every surface on the machine (desktop app, terminal, VS Code), with their agents and subagents nested under them. They come from the registry Claude Code keeps in `~/.claude/sessions/`.
 - Every session that is running or whose prompt cache is still warm is listed, the most recent first. A session's time is its last write or its agents' last write, and one that is running counts as now. Sessions whose prompt cache has expired (1 hour after their last write) are not listed.
-- Agents that are running are listed under their session. Idle ones (finished, prompt cache still warm) are hidden behind `+N idle` on the top line; click it to list them, and `hide idle` to hide them again.
+- Agents that are running are listed under their session. One that has written nothing for an hour no longer counts as running. Idle ones (finished, prompt cache still warm) are hidden behind `+N idle` on the top line; click it to list them, and `hide idle` to hide them again.
 - Each session is a card, green-edged while it or one of its agents runs. Its title row says where it runs; under a running session, `↳` shows what it is doing: its latest tool call (`Bash: Run tests`), the first line of its last reply, or its last prompt.
 - Its agents hang under it as a tree, with `├─`, `└─` and `│` connectors like a file tree, so a subagent sits under the agent that spawned it.
 - Each agent row has a mark (`●` running, `✓` done, `✗` failed or stopped), its description, its type and model, and on the right when it started (while it runs) or how long it took, plus how many tools it called.

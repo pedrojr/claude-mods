@@ -1,6 +1,6 @@
 {
   "name": "workspace",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "A side pane titled Sessions with the sessions, agents and subagents running on the machine as a tree: what each was asked, its tools, its messages and its answer. A click opens that chat.",
   "author": {
     "name": "pedrojr"

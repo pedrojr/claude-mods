@@ -19,8 +19,12 @@ import type { Activity, AgentMeta, RegistryRow } from './sessions'
 
 // Prompt cache lifetime: 1 hour on subscriptions, 5 minutes on some API setups.
 export const CACHE_TTL_MS = 60 * 60 * 1000
-// Transcripts larger than this are not read for their last line.
+// Transcripts larger than this are not read.
 const MAX_TRANSCRIPT_BYTES = 40 * 1024 * 1024
+// `$.fs.read` answers up to 4 MiB a call; a larger file is read by ranges.
+const MAX_READ_BYTES = 4 * 1024 * 1024 - 1
+// What a session did last is at the end of its transcript, which can hold many megabytes.
+const TAIL_BYTES = 256 * 1024
 // Past this many entries a cache is emptied; the next poll re-reads only what it draws.
 const MAX_CACHED = 500
 
@@ -49,11 +53,28 @@ async function findHost($: Engine): Promise<typeof host> {
   return host
 }
 
+/** The end of a transcript: at most `bytes` of it, from the first whole line on. */
+async function readTail($: Engine, path: string, size: number, bytes: number): Promise<string> {
+  if (size <= bytes) return $.fs.read(path)
+  const text = await $.fs.read(path, { offset: size - bytes, length: bytes })
+  return text.slice(text.indexOf('\n') + 1)
+}
+
+/** A whole file, by ranges when it is over what one read takes. */
+async function readWhole($: Engine, path: string, size: number): Promise<string> {
+  if (size <= MAX_READ_BYTES) return $.fs.read(path)
+  let text = ''
+  for (let offset = 0; offset < size; offset += MAX_READ_BYTES) text += await $.fs.read(path, { offset, length: MAX_READ_BYTES })
+  return text
+}
+
 /** The last line of a transcript, from the cache while the file is unchanged. */
 async function lineOf($: Engine, path: string, mtimeMs: number, size: number, sidechain: boolean): Promise<string | null> {
   const cached = lineCache.get(path)
   if (cached && cached.mtimeMs === mtimeMs) return cached.line
-  const line = size > MAX_TRANSCRIPT_BYTES ? null : lastLineOf(await $.fs.read(path), sidechain)
+  let line = lastLineOf(await readTail($, path, size, TAIL_BYTES), sidechain)
+  // One long tool result can fill the tail: look further back once.
+  if (line === null && size > TAIL_BYTES) line = lastLineOf(await readTail($, path, size, MAX_READ_BYTES), sidechain)
   lineCache.set(path, { mtimeMs, line })
   return line
 }
@@ -62,7 +83,7 @@ async function lineOf($: Engine, path: string, mtimeMs: number, size: number, si
 async function activityFor($: Engine, path: string, mtimeMs: number, size: number): Promise<Activity | null> {
   const cached = activityCache.get(path)
   if (cached && cached.mtimeMs === mtimeMs) return cached.activity
-  const activity = size > MAX_TRANSCRIPT_BYTES ? null : activityOf(await $.fs.read(path))
+  const activity = size > MAX_TRANSCRIPT_BYTES ? null : activityOf(await readWhole($, path, size))
   activityCache.set(path, { mtimeMs, activity })
   return activity
 }
@@ -90,7 +111,8 @@ async function agentsOf($: Engine, dir: string, now: number): Promise<AgentView[
       if (!id) return null
       const metaName = `agent-${id}.meta.json`
       const meta = metaTimes.has(metaName) ? await metaOf($, `${dir}/${metaName}`, metaTimes.get(metaName)!).catch(() => null) : null
-      const active = meta ? !meta.finished : false
+      // One that stopped writing for as long as a cache lives was cut off (a crash, a closed app): its file never says so.
+      const active = meta ? !meta.finished && now - entry.mtimeMs < CACHE_TTL_MS : false
       // Cold and finished: not drawn, so not read.
       if (!active && now - entry.mtimeMs >= CACHE_TTL_MS) return null
       const activity = (await activityFor($, `${dir}/${entry.name}`, entry.mtimeMs, entry.size).catch(() => null)) ?? NO_ACTIVITY
@@ -213,7 +235,7 @@ export async function show($: Engine, agentId?: string): Promise<boolean> {
 }
 
 /** Brings a session to the front: this one's view, or another desktop session through the app's link. */
-export async function openSession($: Engine, session: SessionView): Promise<void> {
+export async function openSession($: Engine, session: SessionView, runsIn: (name: string, where: string, folder: string) => string): Promise<void> {
   if (session.isSelf) {
     await show($)
     return
@@ -238,12 +260,12 @@ export async function openSession($: Engine, session: SessionView): Promise<void
     }
     if (ok) return
   }
-  await $.ui.toast(`"${session.name}" runs in ${session.entrypoint} (${folderOf(session.cwd)}); switch to it there.`)
+  await $.ui.toast(runsIn(session.name, session.entrypoint, folderOf(session.cwd)))
 }
 
-export async function openAgent($: Engine, session: SessionView, agent: AgentView): Promise<void> {
+export async function openAgent($: Engine, session: SessionView, agent: AgentView, runsIn: Parameters<typeof openSession>[2]): Promise<void> {
   if (session.isSelf && (await show($, agent.id))) return
-  await openSession($, session)
+  await openSession($, session, runsIn)
 }
 
 /**

@@ -178,26 +178,6 @@ export function visible(sessions: readonly SessionView[], now: number, ttlMs: nu
 const recency = (session: SessionView, now: number): number =>
   Math.max(...[session, ...session.agents].map(item => (item.active ? now : item.lastAt)))
 
-/** Orders agents as a tree: each parent followed by its children, active first. */
-export function ordered(agents: readonly AgentView[]): { agent: AgentView; depth: number }[] {
-  const ids = new Set(agents.map(agent => agent.id))
-  const children = new Map<string | null, AgentView[]>()
-  for (const agent of agents) {
-    const parent = agent.parentId && ids.has(agent.parentId) ? agent.parentId : null
-    children.set(parent, [...(children.get(parent) ?? []), agent])
-  }
-  const out: { agent: AgentView; depth: number }[] = []
-  const walk = (parent: string | null, depth: number) => {
-    const level = [...(children.get(parent) ?? [])].sort((a, b) => Number(b.active) - Number(a.active) || b.lastAt - a.lastAt)
-    for (const agent of level) {
-      out.push({ agent, depth })
-      walk(agent.id, depth + 1)
-    }
-  }
-  walk(null, 0)
-  return out
-}
-
 /** The argv that hands a URL to the OS, by platform. */
 export function openUrlArgv(url: string, isWindows: boolean, isMac: boolean): string[] {
   if (isWindows) return ['rundll32', 'url.dll,FileProtocolHandler', url]
@@ -305,7 +285,7 @@ export function activityOf(text: string): Activity {
 /** One agent of the tree with the connector glyphs drawn before it and before its detail lines. */
 export type TreeRow = { agent: AgentView; depth: number; prefix: string; detailPrefix: string }
 
-/** Orders agents as `ordered` does and adds `├─`, `└─` and `│` connectors, as a file tree draws them. */
+/** Orders agents as a tree, each parent followed by its children, active first, with the `├─`, `└─` and `│` connectors of a file tree. */
 export function treeRows(agents: readonly AgentView[]): TreeRow[] {
   const ids = new Set(agents.map(agent => agent.id))
   const children = new Map<string | null, AgentView[]>()

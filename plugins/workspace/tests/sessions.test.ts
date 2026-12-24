@@ -8,7 +8,6 @@ import {
   desktopLink,
   lastLineOf,
   openUrlArgv,
-  ordered,
   parseAgentMeta,
   parseRegistry,
   projectSlug,
@@ -140,7 +139,7 @@ describe('what shows', () => {
   })
 
   test('nests agents under their parent, active first', async () => {
-    const tree = ordered([
+    const tree = treeRows([
       agent({ id: 'done', lastAt: 5 }),
       agent({ id: 'p', active: true, lastAt: 1 }),
       agent({ id: 'c', active: true, parentId: 'p', lastAt: 2 }),

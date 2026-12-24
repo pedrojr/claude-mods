@@ -206,7 +206,7 @@ export const register: Register = on => {
               <Text mono color="subtle">
                 {prefix}
               </Text>
-              <Button key={`open:agent:${key}`} plain onPress={() => void openAgent($, session, agent as AgentView).catch(ignore)}>
+              <Button key={`open:agent:${key}`} plain onPress={() => void openAgent($, session, agent as AgentView, t.runsIn).catch(ignore)}>
                 <Text color={markColor}>{mark}</Text>{' '}
                 <Text weight={isViewed ? 'bold' : 'regular'} wrap="truncate-end">
                   {isViewed ? '▶ ' : ''}
@@ -283,7 +283,7 @@ export const register: Register = on => {
             >
               <Box flexDirection="row" justifyContent="space-between">
                 <Box flexShrink={1}>
-                  <Button key={`open:session:${session.sessionId}`} plain onPress={() => void openSession($, session).catch(ignore)}>
+                  <Button key={`open:session:${session.sessionId}`} plain onPress={() => void openSession($, session, t.runsIn).catch(ignore)}>
                     <Text color={session.active ? 'success' : 'subtle'}>●</Text>{' '}
                     <Text weight={isMain ? 'bold' : 'regular'} wrap="truncate-end">
                       {session.name}

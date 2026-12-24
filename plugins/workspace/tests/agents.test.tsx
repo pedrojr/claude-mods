@@ -134,6 +134,49 @@ test('another active session shows, and its title opens it in the desktop app', 
   await band.unmount()
 })
 
+test('a transcript over 4 MiB is read from its end, and an agent cut off long ago is not running', async ($, on) => {
+  const size = 9 * 1024 * 1024
+  const reads: unknown[] = []
+  on('command.register', () => ({ value: { command: 'workspace' } }))
+  on('session.surfaces', () => ({ value: ['terminal'] }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.every', () => ({ value: undefined }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'self' }))
+  on('agent.list', () => ({ value: [] }))
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/home/me' : undefined }))
+  on('fs.list', (_, e) => {
+    if (/[\\/]sessions$/.test(e.path)) return { value: [{ name: '7.json', kind: 'file', size: 1, mtimeMs: 1, isLink: false }] }
+    const file = (name: string, mtimeMs: number) => ({ name, kind: 'file' as const, size: 10, mtimeMs, isLink: false })
+    return {
+      value: [
+        file('agent-old.jsonl', NOW - 2 * 60 * 60 * 1000),
+        file('agent-old.meta.json', 1),
+        file('agent-new.jsonl', NOW - 1000),
+        file('agent-new.meta.json', 1),
+      ],
+    }
+  })
+  on('fs.stat', () => ({ value: { kind: 'file', size, mtimeMs: NOW - 1000, isLink: false } }))
+  on('fs.read', (_, e) => {
+    if (e.path.endsWith('.meta.json')) return { value: JSON.stringify({ agentType: 'Explore', description: e.path.includes('agent-old') ? 'cut off' : 'at work' }) }
+    if (!e.path.endsWith('.jsonl')) return { value: REGISTRY }
+    if (e.path.includes('agent-')) return { value: TRANSCRIPT }
+    reads.push([e.offset, e.length])
+    return { value: `"cut line"}\n${TRANSCRIPT}` }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /↳ Edit: billing\.ts/ })).toBeTruthy()
+  expect(reads).toEqual([[size - 256 * 1024, 256 * 1024]])
+  expect(await ui.find({ type: 'Text', text: /at work/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /cut off/ })).toBeFalsy()
+  await ui.unmount()
+})
+
 test('on a Portuguese system the pane is titled Sessões', async ($, on) => {
   const titles: string[] = []
   on('command.register', () => ({ value: { command: 'workspace' } }))

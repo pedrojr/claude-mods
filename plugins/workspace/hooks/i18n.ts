@@ -53,6 +53,7 @@ const en = {
   otherActive: (n: number) => `${n} other session${n === 1 ? '' : 's'} active`,
   agentsRunning: (n: number) => `${n} agent${n === 1 ? '' : 's'} running`,
   chipButton: 'Sessions',
+  runsIn: (name: string, where: string, folder: string) => `"${name}" runs in ${where} (${folder}); switch to it there.`,
   command: 'Show the sessions and agents running on this machine, and how they talk; a click opens one',
 }
 
@@ -81,6 +82,7 @@ const pt: typeof en = {
   otherActive: (n: number) => `${n} outra${n === 1 ? '' : 's'} sess${n === 1 ? 'ão ativa' : 'ões ativas'}`,
   agentsRunning: (n: number) => `${n} agente${n === 1 ? '' : 's'} rodando`,
   chipButton: 'Sessões',
+  runsIn: (name: string, where: string, folder: string) => `"${name}" roda em ${where} (${folder}); vá até ela por lá.`,
   command: 'Mostra as sessões e agentes rodando nesta máquina e como se comunicam; um clique abre o chat',
 }
 
