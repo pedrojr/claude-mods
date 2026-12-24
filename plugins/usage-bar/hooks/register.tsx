@@ -176,7 +176,8 @@ function costLabel(usd: number): string {
 
 // "61k", "1.2M", "1M", "850".
 function tokenLabel(tokens: number): string {
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  // From where rounding to thousands would read 1000k.
+  if (tokens >= 999_500) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (tokens >= 1000) return `${Math.round(tokens / 1000)}k`
   return String(tokens)
 }
