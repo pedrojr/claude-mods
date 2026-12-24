@@ -194,6 +194,21 @@ describe('clean', () => {
     expect(r.freed).toBe(40)
   })
 
+  test('a session folder written or locked after the scan stays whole', async () => {
+    const id = (n: number) => `0b5a2c3e-1f0d-4c8e-9d61-2f1a8e0b7d4${n}`
+    const layout = { [`C:/p/${id(1)}/a.json`]: file(10), [`C:/p/${id(2)}/a.json`]: file(10), [`C:/p/${id(3)}/a.json`]: file(10) }
+    const found = await scan(fakeFs(layout).fs, [dirs('C:/p', 'uuid', DAY, ['inuse.*.lock'])], opts())
+    expect(found.targets.length).toBe(3)
+    const { fs, has } = fakeFs({
+      ...layout,
+      [`C:/p/${id(1)}/sub/new.json`]: file(1, NOW + 1000),
+      [`C:/p/${id(2)}/sub/inuse.7.lock`]: file(0),
+    })
+    const r = await clean(fs, found, { since: NOW })
+    expect(r).toEqual({ freed: 10, failed: 0, changed: 2 })
+    expect([1, 2, 3].map(n => has(`C:/p/${id(n)}/a.json`))).toEqual([true, true, false])
+  })
+
   test('prune-only removes empty project folders', async () => {
     const { fs, has } = fakeFs({ 'C:/c/projects/p1/s.jsonl': file(1), 'C:/c/projects/p2/keep.jsonl': file(1, RECENT) })
     const found = await scan(fs, [files('C:/c/projects/*', ['*.jsonl'], 15 * DAY), pruneOnly('C:/c/projects')], opts())

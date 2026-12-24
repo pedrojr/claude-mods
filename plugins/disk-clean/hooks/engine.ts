@@ -368,11 +368,13 @@ export async function clean(fs: Fs, found: Found, options: CleanOptions): Promis
   })
 
   for (const t of dirTargets) {
-    // A session opened again since the scan holds its lock now: it stays.
-    const locked =
-      t.keepIf.length > 0 && (await listOf(fs, t.path)).some(e => e.kind === 'file' && t.keepIf.some(k => glob(k, e.name)))
-    if (locked) out.changed += 1
-    else await removeTree(fs, t.path, since, out)
+    const now = await fs.stat(t.path).catch(() => null)
+    if (now !== null) {
+      // A session opened again since the scan holds its lock, or wrote to its folder: all of it stays.
+      const stats = await treeStats(fs, t.path, t.keepIf)
+      if (now.isLink || stats.locked || stats.newest >= since - SLACK_MS) out.changed += 1
+      else await removeTree(fs, t.path, since, out)
+    }
     handled += Math.max(1, t.files)
     tick?.(out.freed, handled, t.path)
   }

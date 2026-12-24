@@ -81,9 +81,18 @@ function ticker($: Engine): (patch: Partial<Snapshot>) => void {
 
 const viewOf = (item: Item, f: Found): ItemView => ({ id: item.id, group: item.group, bytes: f.bytes, files: f.files })
 
+/** Scans, and again from the start when the age changes meanwhile: the list must match the age on screen. */
 async function runScan($: Engine): Promise<void> {
+  for (;;) {
+    const { days } = await read($, settings)
+    if (await scanFor($, days)) return
+  }
+}
+
+/** One scan for `days`; false when the age changed before it ended. */
+async function scanFor($: Engine, days: number): Promise<boolean> {
   const p = await findPlaces($)
-  const { days } = await read($, settings)
+  const isStale = async (): Promise<boolean> => (await read($, settings)).days !== days
   items = allItems(p, days)
   found.clear()
   const startedAt = await $.clock.now()
@@ -95,6 +104,7 @@ async function runScan($: Engine): Promise<void> {
   const views: ItemView[] = []
   await update($, snapshot, (): Snapshot => ({ ...EMPTY, phase: 'scanning', total: items.length, scannedAt: startedAt }))
   for (const [i, item] of items.entries()) {
+    if (await isStale()) return false
     const label = item.label[l]
     tick({ done: i, current: label })
     const f = await scan(fs, item.specs, { now: startedAt, seen, protectedRoots: roots }).catch(
@@ -105,7 +115,9 @@ async function runScan($: Engine): Promise<void> {
     views.push(viewOf(item, f))
     await update($, snapshot, s => ({ ...s, done: i + 1, current: label, items: [...views] }))
   }
+  if (await isStale()) return false
   await update($, snapshot, (s): Snapshot => ({ ...s, phase: 'scanned', done: items.length, current: '', items: [...views] }))
+  return true
 }
 
 /** Bytes and count of the checked items the last scan found. */
@@ -165,7 +177,7 @@ async function setDays($: Engine, days: number): Promise<void> {
   const after = clampDays(days)
   if (after === before) return
   await saveSettings($, s => ({ ...s, days: after }))
-  // A new age changes what the AI items find: scan again, as wclear does.
+  // A new age changes what the AI items find: scan again, as wclear does. A scan under way starts over by itself.
   void exclusive(() => runScan($))?.catch(ignore)
 }
 
@@ -188,11 +200,15 @@ async function toggle($: Engine, ids: readonly string[], value: boolean): Promis
 async function confirmAndClean($: Engine): Promise<string> {
   const t = T[await read($, lang)]
   if (running) return t.busy
-  if ((await read($, snapshot)).phase !== 'scanned' || found.size === 0) return t.stale
+  const { phase, scannedAt } = await read($, snapshot)
+  if (phase !== 'scanned' || found.size === 0) return t.stale
   const { ids, bytes } = await checkedOf($)
   if (ids.length === 0) return t.nothing
   const answer = await $.ui.ask(t.confirm(bytesText(bytes), ids.length), { options: [t.yes, t.no] }).catch(() => t.no)
   if (answer !== t.yes) return t.cancelled
+  if (running) return t.busy
+  // Scanned again while the question was open: the answer was about another list.
+  if ((await read($, snapshot)).scannedAt !== scannedAt) return t.stale
   const run = exclusive(() => runClean($, ids))
   if (!run) return t.busy
   const r = await run
@@ -241,6 +257,8 @@ export const register: Register = on => {
         selection: stored.selection && typeof stored.selection === 'object' ? { ...stored.selection } : {},
       }))
     }
+    // A reload in the middle of a scan or clean ended it: without this the pane would wait for it forever.
+    if (!running) await update($, snapshot, s => (s.phase === 'scanning' || s.phase === 'cleaning' ? EMPTY : s))
     await $.command.register({
       name: COMMAND,
       description: T[l].command,

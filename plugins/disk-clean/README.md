@@ -49,7 +49,7 @@ wclear also runs the Windows Disk Cleanup handlers, removes leftovers of uninsta
 - A drive root, `C:\Windows`, the user profile, Documents, Downloads and the AI tools' own root folders are never walked whole.
 - A file found by two items is counted and deleted once.
 - A session folder holding a lock of a running session is skipped.
-- Anything written after the scan started is kept.
+- Anything written after the scan started is kept. A session folder with a new file in it is kept whole.
 
 ## Settings
 
