@@ -1,4 +1,4 @@
-// Conflict markers: reading them out of a file and writing a choice back.
+// Conflict markers: reading them out of a file and putting a choice in their place.
 
 export type TextPart = { kind: 'text'; lines: string[] }
 export type ConflictPart = {
@@ -11,6 +11,10 @@ export type ConflictPart = {
   theirsLabel: string
   /** 1-based line of the `<<<<<<<` marker. */
   line: number
+  /** 1-based lines of the `|||||||` (null without a base), `=======` and `>>>>>>>` markers. */
+  baseLine: number | null
+  splitLine: number
+  endLine: number
 }
 export type Part = TextPart | ConflictPart
 export type Parsed = { parts: Part[]; eol: '\n' | '\r\n'; endsWithEol: boolean }
@@ -40,7 +44,7 @@ export function parseConflicts(text: string): Parsed {
       i++
       continue
     }
-    const block: ConflictPart = { kind: 'conflict', ours: [], base: null, theirs: [], oursLabel: open[1] ?? '', theirsLabel: '', line: i + 1 }
+    const block: ConflictPart = { kind: 'conflict', ours: [], base: null, theirs: [], oursLabel: open[1] ?? '', theirsLabel: '', line: i + 1, baseLine: null, splitLine: 0, endLine: 0 }
     let where: 'ours' | 'base' | 'theirs' = 'ours'
     let j = i + 1
     let closed = false
@@ -49,9 +53,14 @@ export function parseConflicts(text: string): Parsed {
       if (where === 'ours' && BASE.test(line)) {
         where = 'base'
         block.base = []
-      } else if (where !== 'theirs' && SPLIT.test(line)) where = 'theirs'
+        block.baseLine = j + 1
+      } else if (where !== 'theirs' && SPLIT.test(line)) {
+        where = 'theirs'
+        block.splitLine = j + 1
+      }
       else if (where === 'theirs' && CLOSE.test(line)) {
         block.theirsLabel = CLOSE.exec(line)?.[1] ?? ''
+        block.endLine = j + 1
         closed = true
         break
       } else if (where === 'ours') block.ours.push(line)
@@ -71,51 +80,41 @@ export function parseConflicts(text: string): Parsed {
 
 export const conflictsOf = (p: Parsed): ConflictPart[] => p.parts.filter((x): x is ConflictPart => x.kind === 'conflict')
 
-/** Writes the parts back as file text, markers and all, keeping the file's line ending. */
-export function serialize(p: Parsed): string {
-  const lines: string[] = []
-  for (const part of p.parts) {
-    if (part.kind === 'text') lines.push(...part.lines)
-    else {
-      lines.push(part.oursLabel ? `<<<<<<< ${part.oursLabel}` : '<<<<<<<', ...part.ours)
-      if (part.base) lines.push('|||||||', ...part.base)
-      lines.push('=======', ...part.theirs, part.theirsLabel ? `>>>>>>> ${part.theirsLabel}` : '>>>>>>>')
-    }
-  }
-  return lines.join(p.eol) + (p.endsWithEol ? p.eol : '')
-}
-
 export type Choice = 'ours' | 'theirs' | 'both' | 'both-theirs-first' | 'base' | { text: string }
 
-/** The lines a choice puts in place of a block. */
-export function chosenLines(block: ConflictPart, choice: Choice): string[] {
-  if (typeof choice === 'object') return choice.text === '' ? [] : choice.text.split(/\r?\n/)
-  if (choice === 'ours') return block.ours
-  if (choice === 'theirs') return block.theirs
-  if (choice === 'base') return block.base ?? []
-  if (choice === 'both') return [...block.ours, ...block.theirs]
-  return [...block.theirs, ...block.ours]
+/** The lines a choice puts in place of a block, out of the file's own lines: each keeps its line ending. */
+function chosenLines(raw: readonly string[], b: ConflictPart, choice: Choice, eol: string): string[] {
+  const ours = raw.slice(b.line, (b.baseLine ?? b.splitLine) - 1)
+  const theirs = raw.slice(b.splitLine, b.endLine - 1)
+  if (typeof choice === 'object') return choice.text === '' ? [] : choice.text.split(/\r?\n/).map(l => (eol === '\r\n' ? `${l}\r` : l))
+  if (choice === 'ours') return ours
+  if (choice === 'theirs') return theirs
+  if (choice === 'base') return b.baseLine === null ? [] : raw.slice(b.baseLine, b.splitLine - 1)
+  return choice === 'both' ? [...ours, ...theirs] : [...theirs, ...ours]
+}
+
+/** Puts a choice in place of the picked blocks; every other line of the file stays byte for byte. */
+function resolve(text: string, choice: Choice, isPicked: (index: number) => boolean): string {
+  const p = parseConflicts(text)
+  const raw = text.split('\n')
+  const out: string[] = []
+  let at = 0
+  conflictsOf(p).forEach((b, i) => {
+    if (!isPicked(i)) return
+    out.push(...raw.slice(at, b.line - 1), ...chosenLines(raw, b, choice, p.eol))
+    at = b.endLine
+  })
+  out.push(...raw.slice(at))
+  const joined = out.join('\n')
+  // A block that ended the file with no line break leaves none, not half of one.
+  return p.endsWithEol ? joined : joined.replace(/\r$/, '')
 }
 
 /** Replaces the `index`-th conflict block (0-based) with a choice; the other blocks stay. */
-export function resolveBlock(text: string, index: number, choice: Choice): string {
-  const p = parseConflicts(text)
-  let n = -1
-  const parts: Part[] = p.parts.map(part => {
-    if (part.kind !== 'conflict') return part
-    n++
-    return n === index ? { kind: 'text', lines: chosenLines(part, choice) } : part
-  })
-  // Neighbouring text parts join into one when written.
-  return serialize({ ...p, parts })
-}
+export const resolveBlock = (text: string, index: number, choice: Choice): string => resolve(text, choice, i => i === index)
 
 /** Resolves every block the same way. */
-export function resolveAll(text: string, choice: Exclude<Choice, { text: string }>): string {
-  const p = parseConflicts(text)
-  const parts: Part[] = p.parts.map(part => (part.kind === 'conflict' ? { kind: 'text', lines: chosenLines(part, choice) } : part))
-  return serialize({ ...p, parts })
-}
+export const resolveAll = (text: string, choice: Exclude<Choice, { text: string }>): string => resolve(text, choice, () => true)
 
 /** The lines of plain text just before and after block `index`, for context. */
 export function around(p: Parsed, index: number, count: number): { before: string[]; after: string[] } {

@@ -72,6 +72,10 @@ const pt = {
   resolve: 'Resolver',
   hide: '×',
   tooBig: 'Arquivo grande demais para o painel; resolva em um editor.',
+  changed: 'O arquivo mudou no disco. O painel foi atualizado; escolha de novo.',
+  notUtf8: 'O arquivo não está em UTF-8; resolva em um editor para não perder caracteres.',
+  askMark: (path: string, n: number) => `${path} ainda tem ${n} conflito${n === 1 ? '' : 's'}. Marcar como resolvido com os marcadores no arquivo?`,
+  yesMark: 'Marcar assim mesmo',
 }
 
 const en: typeof pt = {
@@ -118,6 +122,10 @@ const en: typeof pt = {
   resolve: 'Resolve',
   hide: '×',
   tooBig: 'File too large for the pane; resolve it in an editor.',
+  changed: 'The file changed on disk. The pane is up to date now; choose again.',
+  notUtf8: 'The file is not UTF-8; resolve it in an editor so no character is lost.',
+  askMark: (path: string, n: number) => `${path} still has ${n} conflict${n === 1 ? '' : 's'}. Mark it as resolved with the markers in it?`,
+  yesMark: 'Mark anyway',
 }
 
 export const T: Record<Lang, typeof pt> = { pt, en }

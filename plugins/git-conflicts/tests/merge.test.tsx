@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { conflictsOf, parseConflicts, resolveAll, resolveBlock, serialize } from '../hooks/merge'
+import { conflictsOf, parseConflicts, resolveAll, resolveBlock } from '../hooks/merge'
 
 const FILE = [
   'import a',
@@ -32,8 +32,14 @@ describe('markers', () => {
     expect(blocks[1]?.base).toEqual(['base two'])
   })
 
-  test('writing the parts back gives the same file', () => {
-    expect(serialize(parseConflicts(FILE))).toBe(FILE.replace('||||||| base', '|||||||'))
+  test('lines outside the block keep their own line endings, and other blocks their markers', () => {
+    const mixed = 'lf\ncrlf\r\n<<<<<<< HEAD\r\na\r\n=======\r\nb\r\n>>>>>>> x\r\nend\n'
+    expect(resolveBlock(mixed, 0, 'theirs')).toBe('lf\ncrlf\r\nb\r\nend\n')
+    expect(resolveBlock(FILE, 0, 'ours')).toContain('||||||| base')
+  })
+
+  test('a block at the end of a file with no last line break leaves none', () => {
+    expect(resolveAll('a\r\n<<<<<<< HEAD\r\nb\r\n=======\r\nc\r\n>>>>>>> x', 'ours')).toBe('a\r\nb')
   })
 
   test('a choice replaces one block and keeps the other, with CRLF', () => {

@@ -32,7 +32,9 @@ const filesKey = (files: readonly ConflictFile[]): string => files.map(f => f.pa
 
 let poller: { cancel: () => void } | null = null
 let isOpen = false
-let isReading = false
+// The read under way, and whether something changed since it started.
+let reading: Promise<void> | null = null
+let isStale = false
 
 const OPS: readonly [string, Operation][] = [
   ['MERGE_HEAD', 'merge'],
@@ -65,26 +67,39 @@ async function readContent($: Engine, root: string, path: string): Promise<void>
   if (!same(next, await read($, content))) await update($, content, () => next)
 }
 
-async function refresh($: Engine): Promise<void> {
-  if (isReading) return
-  isReading = true
-  try {
-    const root = await repoRoot(gitIn($, await $.session.cwd()))
-    const next: Snapshot = { ...EMPTY, isLoaded: true, root }
-    if (root) {
-      const git = gitIn($, root)
-      const status = await readStatus(git)
-      next.files = (status?.files ?? []).filter(f => f.conflict).map(f => ({ path: f.path, xy: f.index + f.work }))
-      next.op = await operationOf(git)
-      if (isOpen) {
-        const file = selectedOf(next, await read($, view))
-        if (file) await readContent($, root, file.path)
+function refresh($: Engine): Promise<void> {
+  // A call during a read asks for one more read, so an action's own result is never missed.
+  isStale = true
+  reading ??= (async () => {
+    try {
+      while (isStale) {
+        isStale = false
+        await readAll($)
       }
+    } finally {
+      reading = null
     }
-    if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
-  } finally {
-    isReading = false
+  })()
+  return reading
+}
+
+async function readAll($: Engine): Promise<void> {
+  const root = await repoRoot(gitIn($, await $.session.cwd()))
+  const next: Snapshot = { ...EMPTY, isLoaded: true, root }
+  if (root) {
+    const git = gitIn($, root)
+    const status = await readStatus(git)
+    next.files = (status?.files ?? []).filter(f => f.conflict).map(f => ({ path: f.path, xy: f.index + f.work }))
+    // Closed and with no conflict, nothing shows the operation: skip its git calls.
+    if (isOpen || next.files.length > 0) next.op = await operationOf(git)
+    // These conflicts are over: hiding the line above the prompt does not carry to the next ones.
+    if (status && next.files.length === 0 && (await read($, dismissed)) !== '') await update($, dismissed, () => '')
+    if (isOpen) {
+      const file = selectedOf(next, await read($, view))
+      if (file) await readContent($, root, file.path)
+    }
   }
+  if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
 }
 
 function startPoll($: Engine): void {
@@ -121,10 +136,32 @@ async function choose($: Engine, path: string, index: number | 'all', choice: Ch
   if (!root) return
   const full = `${root}/${path}`
   const text = await $.fs.read(full)
+  const t = T[await read($, lang)]
+  // The choice was made on the text drawn: on any other, block `index` may be a different one.
+  const drawn = await read($, content)
+  if (drawn?.path === path && drawn.text !== text) {
+    await readContent($, root, path)
+    return void (await $.ui.toast(t.changed))
+  }
+  // Read as UTF-8 with losses, written back it would lose those bytes for good.
+  if (text.includes('\uFFFD')) return void (await $.ui.toast(t.notUtf8))
   const written = index === 'all' ? resolveAll(text, choice as Exclude<Choice, { text: string }>) : resolveBlock(text, index, choice)
   await $.fs.write(full, written)
   await update($, view, s => ({ ...s, editing: null }))
   await readContent($, root, path)
+}
+
+/** `git add` takes a file with its markers in it: ask before that. */
+async function markResolved($: Engine, path: string): Promise<void> {
+  const t = T[await read($, lang)]
+  const root = (await read($, snapshot)).root
+  const text = root ? await $.fs.read(`${root}/${path}`).catch(() => '') : ''
+  const left = conflictsOf(parseConflicts(text)).length
+  if (left > 0) {
+    const answer = await $.ui.ask(t.askMark(path, left), { options: [t.yesMark, t.no] }).catch(() => t.no)
+    if (answer !== t.yesMark) return
+  }
+  await act($, git => git(['add', '--', path]), t.resolved(path))
 }
 
 async function select($: Engine, path: string): Promise<void> {
@@ -267,7 +304,7 @@ export const register: Register = on => {
         <Button key="all-theirs" plain onPress={() => void act($, git => git(['checkout', '--theirs', '--', selected.path]), selected.path).then(() => select($, selected.path)).catch(ignore)}>
           <Text color="suggestion">{t.allTheirs}</Text>
         </Button>
-        <Button key="mark" plain onPress={() => void act($, git => git(['add', '--', selected.path]), t.resolved(selected.path)).catch(ignore)}>
+        <Button key="mark" plain onPress={() => void markResolved($, selected.path).catch(ignore)}>
           {t.markResolved}
         </Button>
       </Box>
