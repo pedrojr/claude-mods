@@ -76,6 +76,7 @@ async function readAll($: Engine): Promise<void> {
     }
     // Rows still open keep their diff fresh; rows whose file left that side close.
     const isThere = (key: string) => next.files.some(f => f.path === keyPath(key) && (keySide(key) === 's' ? isStaged(f) : isUnstaged(f) || f.conflict))
+    const held = await read($, diffs)
     const v = await read($, view)
     const still = v.open.filter(isThere)
     if (!same(still, v.open)) await update($, view, s => ({ ...s, open: s.open.filter(isThere) }))
@@ -84,11 +85,8 @@ async function readAll($: Engine): Promise<void> {
       const f = next.files.find(x => x.path === keyPath(key))
       if (f) fresh[key] = await diffOf(git, f, keySide(key))
     }
-    // A row opened during this read put its own diff here: it stays.
-    const { open } = await read($, view)
-    const kept = Object.entries(await read($, diffs)).filter(([key]) => open.includes(key) && !(key in fresh))
-    const all = { ...Object.fromEntries(kept), ...fresh }
-    if (!same(all, await read($, diffs))) await update($, diffs, () => all)
+    // A row opened during this read put its own diff here since `held`: it stays.
+    if (!same(fresh, held)) await update($, diffs, d => ({ ...Object.fromEntries(Object.entries(d).filter(([key]) => !(key in held))), ...fresh }))
   }
   if (!same(next, await read($, snapshot))) await update($, snapshot, () => next)
 }
